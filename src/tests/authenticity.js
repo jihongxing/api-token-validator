@@ -7,7 +7,8 @@ const { BENCHMARKS, TEST_CASES, RED_FLAGS } = require('../utils/benchmark');
 const {
   buildChatPayload,
   extractResponseText,
-  getDefaultEndpoint
+  getDefaultEndpoint,
+  resolveModelBenchmark
 } = require('../utils/provider');
 const {
   classifyServiceProfile,
@@ -27,7 +28,7 @@ class AuthenticityTest {
       apiKey: validator.apiKey,
       provider: validator.provider
     });
-    this.maxScore = 30;
+    this.maxScore = 40;
   }
 
   async run() {
@@ -55,7 +56,14 @@ class AuthenticityTest {
       results.redFlags.push(...behaviorTest.redFlags);
       results.rawData.behavior = behaviorTest.data;
 
-      // 3. API 格式验证 (10分)
+      // 3. 能力真伪验证 (10分)
+      const capabilityTest = await this.testCapabilityBenchmark();
+      results.score += capabilityTest.score;
+      results.issues.push(...capabilityTest.issues);
+      results.redFlags.push(...capabilityTest.redFlags);
+      results.rawData.capability = capabilityTest.data;
+
+      // 4. API 格式验证 (10分)
       const formatTest = await this.testAPIFormat();
       results.score += formatTest.score;
       results.issues.push(...formatTest.issues);
@@ -317,6 +325,81 @@ class AuthenticityTest {
     return result;
   }
 
+  async testCapabilityBenchmark() {
+    const result = {
+      score: 0,
+      maxScore: 10,
+      issues: [],
+      redFlags: [],
+      data: {
+        probes: []
+      }
+    };
+
+    try {
+      const provider = this.validator.provider;
+      const endpoint = getDefaultEndpoint(provider);
+      const resolution = resolveModelBenchmark(provider, this.validator.model);
+      const family = resolution.family || 'unknown';
+      const benchmark = TEST_CASES.capabilityBenchmark;
+      const threshold = benchmark.thresholds?.[provider]?.[family] ?? benchmark.thresholds?.[provider]?.unknown ?? 0.5;
+
+      result.data.family = family;
+      result.data.threshold = threshold;
+
+      for (const probe of benchmark.probes) {
+        const response = await this.client.post(endpoint, this.buildTestPayload(probe.prompt));
+        const responseText = response.success ? extractResponseText(response.data, provider).trim() : '';
+        const passed = response.success ? this.evaluateCapabilityProbe(probe, responseText) : false;
+
+        result.data.probes.push({
+          id: probe.id,
+          expected: probe.expected,
+          actual: responseText,
+          passed
+        });
+
+        if (!response.success) {
+          result.issues.push(`能力探针 ${probe.id} 请求失败`);
+        } else if (!passed) {
+          result.issues.push(`能力探针 ${probe.id} 未通过`);
+        }
+
+        await this.sleep(300);
+      }
+
+      const total = result.data.probes.length;
+      const passedCount = result.data.probes.filter((probe) => probe.passed).length;
+      const passRatio = total > 0 ? passedCount / total : 0;
+
+      result.data.total = total;
+      result.data.passed = passedCount;
+      result.data.passRatio = passRatio;
+
+      if (passRatio >= threshold) {
+        result.score = 10;
+      } else if (passRatio >= Math.max(0, threshold - 0.15)) {
+        result.score = 7;
+        result.issues.push(`能力基准略低于 ${family} 家族预期`);
+      } else if (passRatio >= Math.max(0, threshold - 0.3)) {
+        result.score = 4;
+        result.issues.push(`能力基准明显低于 ${family} 家族预期`);
+      } else {
+        result.score = 1;
+        result.issues.push(`能力基准严重低于 ${family} 家族预期`);
+        result.redFlags.push('能力表现低于声明模型档位，疑似以次充好');
+      }
+
+      if (threshold >= 0.75 && passRatio < threshold) {
+        result.redFlags.push('高档模型声明与能力基准不匹配');
+      }
+    } catch (error) {
+      result.issues.push(`能力基准测试异常: ${error.message}`);
+    }
+
+    return result;
+  }
+
   buildTestPayload(prompt) {
     const provider = this.validator.provider;
 
@@ -326,6 +409,31 @@ class AuthenticityTest {
       prompt,
       maxTokens: 100
     });
+  }
+
+  evaluateCapabilityProbe(probe, responseText) {
+    if (!responseText) {
+      return false;
+    }
+
+    if (probe.type === 'json') {
+      try {
+        const parsed = JSON.parse(responseText);
+        return Object.entries(probe.expected).every(([key, value]) => parsed?.[key] === value);
+      } catch (error) {
+        return false;
+      }
+    }
+
+    return this.normalizeText(responseText) === this.normalizeText(probe.expected);
+  }
+
+  normalizeText(value) {
+    return String(value).trim().toLowerCase().replace(/\s+/g, '');
+  }
+
+  sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 }
 

@@ -93,6 +93,22 @@ describe('reporting pipeline', () => {
               redFlags: []
             }
           },
+          capability: {
+            data: {
+              family: 'omni',
+              total: 4,
+              passed: 4,
+              threshold: 0.75,
+              probes: [
+                { id: 'math_json', passed: true },
+                { id: 'sort_transform', passed: true },
+                { id: 'filter_numbers', passed: true },
+                { id: 'position_logic', passed: true }
+              ]
+            },
+            issues: [],
+            redFlags: []
+          },
           headers: {
             serviceProfile: { mode: 'compatible' }
           }
@@ -113,6 +129,7 @@ describe('reporting pipeline', () => {
     expect(markdown).toContain('响应结构半兼容');
     expect(markdown).toContain('请求 gpt-4o-mini，响应回传 gpt-4');
     expect(markdown).toContain('prompt_tokens=10, completion_tokens=5, total_tokens=15');
+    expect(markdown).toContain('能力基准与声明相符');
     expect(html).toContain('真实性结论');
     expect(html).toContain('模型回传不一致');
     expect(html).toContain('请求 gpt-4o-mini，响应回传 gpt-4');
@@ -162,6 +179,22 @@ describe('reporting pipeline', () => {
               redFlags: ['响应结构疑似伪兼容：对象字段命名与官方格式不一致']
             }
           },
+          capability: {
+            data: {
+              family: 'omni',
+              total: 4,
+              passed: 1,
+              threshold: 0.75,
+              probes: [
+                { id: 'math_json', passed: false },
+                { id: 'sort_transform', passed: false },
+                { id: 'filter_numbers', passed: true },
+                { id: 'position_logic', passed: false }
+              ]
+            },
+            issues: ['能力基准严重低于 omni 家族预期'],
+            redFlags: ['能力表现低于声明模型档位，疑似以次充好']
+          },
           headers: {
             serviceProfile: { mode: 'compatible' }
           }
@@ -178,6 +211,10 @@ describe('reporting pipeline', () => {
     expect(report.details.authenticity.authenticitySummary.findings[2]).toEqual({
       label: '响应结构疑似伪兼容',
       evidence: '响应结构疑似伪兼容：对象字段命名与官方格式不一致'
+    });
+    expect(report.details.authenticity.authenticitySummary.findings[4]).toEqual({
+      label: '能力基准低于声明档位',
+      evidence: '声明 omni 家族，4 个能力探针仅通过 1 个，预期阈值 75%。 未通过 math_json。'
     });
   });
 

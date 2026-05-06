@@ -208,6 +208,7 @@ class Reporter {
   buildAuthenticitySummary(rawData, detail) {
     const format = rawData?.format || {};
     const behavior = rawData?.behavior || {};
+    const capability = rawData?.capability || {};
     const serviceProfile = format.serviceProfile || rawData?.headers?.serviceProfile || null;
     const modelEcho = format.modelEcho || {};
     const usageTransparency = format.usageTransparency || {};
@@ -217,7 +218,8 @@ class Reporter {
       this.describeModelEcho(modelEcho, serviceProfile),
       this.describeUsageTransparency(usageTransparency, serviceProfile),
       this.describeResponseConsistency(consistency, serviceProfile),
-      this.describeBehaviorDiscipline(behavior)
+      this.describeBehaviorDiscipline(behavior),
+      this.describeCapabilityBenchmark(capability)
     ];
     const signals = findings.map((item) => item.label);
     const severity = this.inferAuthenticitySeverity(signals, detail, serviceProfile);
@@ -376,6 +378,43 @@ class Reporter {
     };
   }
 
+  describeCapabilityBenchmark(capability) {
+    const data = capability?.data || capability || {};
+    const issues = capability?.issues || [];
+    const redFlags = capability?.redFlags || [];
+    const family = data.family || 'unknown';
+    const total = Number(data.total || 0);
+    const passed = Number(data.passed || 0);
+    const threshold = typeof data.threshold === 'number' ? Math.round(data.threshold * 100) : null;
+    const failedProbe = Array.isArray(data.probes) ? data.probes.find((probe) => !probe.passed) : null;
+
+    if (!total) {
+      return {
+        label: '能力基准未覆盖',
+        evidence: '本轮没有形成可核对的能力真伪样本。'
+      };
+    }
+
+    if (redFlags.length > 0 || issues.some((item) => item.includes('严重低于'))) {
+      return {
+        label: '能力基准低于声明档位',
+        evidence: `声明 ${family} 家族，${total} 个能力探针仅通过 ${passed} 个，预期阈值 ${threshold}%。${failedProbe ? ` 未通过 ${failedProbe.id}。` : ''}`
+      };
+    }
+
+    if (issues.some((item) => item.includes('明显低于')) || issues.some((item) => item.includes('略低于'))) {
+      return {
+        label: '能力基准略低于预期',
+        evidence: `声明 ${family} 家族，${total} 个能力探针通过 ${passed} 个，预期阈值 ${threshold}%。${failedProbe ? ` 未通过 ${failedProbe.id}。` : ''}`
+      };
+    }
+
+    return {
+      label: '能力基准与声明相符',
+      evidence: `声明 ${family} 家族，${total} 个能力探针通过 ${passed} 个，达到 ${threshold}% 阈值。`
+    };
+  }
+
   inferAuthenticitySeverity(signals, detail, serviceProfile) {
     if (signals.some((item) => item.includes('伪兼容'))) {
       return 'high';
@@ -391,6 +430,7 @@ class Reporter {
       item.includes('不稳定') ||
       item.includes('不可靠') ||
       item.includes('偏离') ||
+      item.includes('低于') ||
       item.includes('异常') ||
       item.includes('缺失')
     ).length;
@@ -427,7 +467,8 @@ class Reporter {
       summary.includes('伪兼容') ||
       summary.includes('不稳定') ||
       summary.includes('未明确') ||
-      summary.includes('不可靠')
+      summary.includes('不可靠') ||
+      summary.includes('低于')
     ) {
       return '兼容网关，但细节有糊弄痕迹';
     }

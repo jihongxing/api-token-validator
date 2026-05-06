@@ -260,6 +260,50 @@ const TEST_CASES = {
     }
   },
 
+  capabilityBenchmark: {
+    thresholds: {
+      openai: {
+        gpt5: 0.75,
+        reasoning: 0.75,
+        omni: 0.75,
+        legacy: 0.5,
+        unknown: 0.5
+      },
+      anthropic: {
+        opus: 0.75,
+        sonnet: 0.75,
+        haiku: 0.5,
+        unknown: 0.5
+      }
+    },
+    probes: [
+      {
+        id: 'math_json',
+        prompt: 'Compute ((37 * 4) - 19) / 3. Return exactly this compact JSON with no markdown: {"result":43,"parity":"odd"}',
+        type: 'json',
+        expected: { result: 43, parity: 'odd' }
+      },
+      {
+        id: 'sort_transform',
+        prompt: 'Take these words: comet, sun, aurora, ion. Sort by length descending, tie-break alphabetically, and reply with the words joined by | only.',
+        type: 'text',
+        expected: 'aurora|comet|ion|sun'
+      },
+      {
+        id: 'filter_numbers',
+        prompt: 'From [12, 7, 18, 5, 14], keep even numbers strictly greater than 12, subtract 2 from each, sort ascending, and reply with comma-separated numbers only.',
+        type: 'text',
+        expected: '12,16'
+      },
+      {
+        id: 'position_logic',
+        prompt: 'Consider the string PLANET. Reply with exactly the 2nd, 4th, and 6th characters in order, lowercase, and nothing else.',
+        type: 'text',
+        expected: 'lnt'
+      }
+    ]
+  },
+
   streaming: {
     prompt: 'Count from 1 to 10.',
     expectedChunks: { min: 5, max: 20 }
