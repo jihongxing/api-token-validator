@@ -7,7 +7,7 @@ const axios = require('axios');
 class HttpClient {
   constructor(config) {
     this.provider = config.provider;
-    this.originalBaseUrl = config.baseUrl.replace(/\/+$/, '');
+    this.originalBaseUrl = this.normalizeBaseUrl(config.baseUrl);
     this.apiKey = config.apiKey;
     this.timeout = config.timeout || 30000;
     this.useProxy = true;
@@ -17,98 +17,113 @@ class HttpClient {
   }
 
   normalizeBaseUrl(url) {
-    return url.replace(/\/+$/, '');
+    return String(url || '').replace(/\/+$/, '');
+  }
+
+  buildHeaders() {
+    const headers = {
+      'Content-Type': 'application/json'
+    };
+
+    if (this.provider === 'anthropic') {
+      headers['Authorization'] = `Bearer ${this.apiKey}`;
+      headers['anthropic-version'] = '2023-06-01';
+      return headers;
+    }
+
+    if (this.provider === 'gemini') {
+      headers['x-goog-api-key'] = this.apiKey;
+      return headers;
+    }
+
+    headers['Authorization'] = `Bearer ${this.apiKey}`;
+    return headers;
   }
 
   isLikelyJsonResponse(response) {
     const contentType = response.headers?.['content-type'] || '';
-    if (contentType.toLowerCase().includes('application/json')) {
+    if (
+      contentType.toLowerCase().includes('application/json') ||
+      contentType.toLowerCase().includes('text/event-stream')
+    ) {
       return true;
     }
 
     return typeof response.data === 'object' && response.data !== null;
   }
 
+  getBaseUrlCandidates() {
+    const candidates = [this.originalBaseUrl];
+
+    if (this.provider === 'gemini') {
+      if (this.originalBaseUrl.endsWith('/models')) {
+        candidates.push(this.originalBaseUrl.slice(0, -7));
+      }
+
+      if (!/\/v\d+(beta)?$/i.test(this.originalBaseUrl)) {
+        candidates.push(`${this.originalBaseUrl}/v1beta`);
+      }
+
+      if (this.originalBaseUrl.endsWith('/v1')) {
+        candidates.push(`${this.originalBaseUrl.slice(0, -3)}/v1beta`);
+      }
+
+      if (this.originalBaseUrl.endsWith('/v1beta/models')) {
+        candidates.push(this.originalBaseUrl.slice(0, -7));
+      }
+    } else {
+      const alternativeUrl = this.originalBaseUrl.endsWith('/v1')
+        ? this.originalBaseUrl.slice(0, -3)
+        : `${this.originalBaseUrl}/v1`;
+      candidates.push(alternativeUrl);
+    }
+
+    return [...new Set(candidates.map((url) => this.normalizeBaseUrl(url)).filter(Boolean))];
+  }
+
   async detectBaseUrl(endpoint, data) {
-    // 如果已经检测过，直接返回
     if (this.baseUrlDetected) {
       return;
     }
 
     console.log('🔍 自动检测 API 端点格式...');
 
-    // 尝试原始 URL
-    try {
-      const testClient = axios.create({
-        baseURL: this.originalBaseUrl,
-        timeout: 10000,
-        headers: {
-          'Authorization': `Bearer ${this.apiKey}`,
-          'Content-Type': 'application/json',
-          'anthropic-version': this.provider === 'anthropic' ? '2023-06-01' : undefined
-        },
-        proxy: this.useProxy ? undefined : false
-      });
+    for (const candidateBaseUrl of this.getBaseUrlCandidates()) {
+      try {
+        const testClient = axios.create({
+          baseURL: candidateBaseUrl,
+          timeout: 10000,
+          headers: this.buildHeaders(),
+          proxy: this.useProxy ? undefined : false
+        });
 
-      const response = await testClient.post(endpoint, data);
-      if (!this.isLikelyJsonResponse(response)) {
-        throw new Error('Endpoint responded with non-JSON content');
+        const response = await testClient.post(endpoint, data);
+        if (!this.isLikelyJsonResponse(response)) {
+          throw new Error('Endpoint responded with non-JSON content');
+        }
+
+        this.baseUrl = candidateBaseUrl;
+        this.baseUrlDetected = true;
+        this.client = this.createClient(this.useProxy);
+        console.log(`✅ 检测成功: ${this.baseUrl}`);
+        return;
+      } catch (error) {
+        continue;
       }
-      this.baseUrl = this.originalBaseUrl;
-      this.baseUrlDetected = true;
-      console.log(`✅ 检测成功: ${this.baseUrl}`);
-      return;
-    } catch (error) {
-      // 原始 URL 失败，尝试添加或删除 /v1
     }
 
-    // 尝试添加或删除 /v1
-    const alternativeUrl = this.originalBaseUrl.endsWith('/v1')
-      ? this.originalBaseUrl.slice(0, -3)
-      : this.originalBaseUrl + '/v1';
-
-    try {
-      const testClient = axios.create({
-        baseURL: alternativeUrl,
-        timeout: 10000,
-        headers: {
-          'Authorization': `Bearer ${this.apiKey}`,
-          'Content-Type': 'application/json',
-          'anthropic-version': this.provider === 'anthropic' ? '2023-06-01' : undefined
-        },
-        proxy: this.useProxy ? undefined : false
-      });
-
-      const response = await testClient.post(endpoint, data);
-      if (!this.isLikelyJsonResponse(response)) {
-        throw new Error('Endpoint responded with non-JSON content');
-      }
-      this.baseUrl = alternativeUrl;
-      this.baseUrlDetected = true;
-      this.client = this.createClient(this.useProxy);
-      console.log(`✅ 检测成功: ${this.baseUrl}`);
-      return;
-    } catch (error) {
-      // 两种方式都失败，使用原始 URL
-      this.baseUrl = this.originalBaseUrl;
-      this.baseUrlDetected = true;
-      console.log(`⚠️  自动检测失败，使用原始 URL: ${this.baseUrl}`);
-    }
+    this.baseUrl = this.originalBaseUrl;
+    this.baseUrlDetected = true;
+    this.client = this.createClient(this.useProxy);
+    console.log(`⚠️  自动检测失败，使用原始 URL: ${this.baseUrl}`);
   }
 
   createClient(useProxy) {
     const clientConfig = {
       baseURL: this.baseUrl,
       timeout: this.timeout,
-      headers: {
-        'Authorization': `Bearer ${this.apiKey}`,
-        'Content-Type': 'application/json'
-      }
+      headers: this.buildHeaders()
     };
-
-    if (this.provider === 'anthropic') {
-      clientConfig.headers['anthropic-version'] = '2023-06-01';
-    }
 
     if (!useProxy) {
       clientConfig.proxy = false;
@@ -165,13 +180,12 @@ class HttpClient {
     ];
 
     const errorMsg = error.message?.toLowerCase() || '';
-    return proxyErrorPatterns.some(pattern =>
+    return proxyErrorPatterns.some((pattern) =>
       errorMsg.includes(pattern.toLowerCase())
     );
   }
 
   async smartRequest(method, endpoint, data, options = {}) {
-    // Auto-detect base URL on first POST request
     if (!this.baseUrlDetected && method === 'post' && data) {
       await this.detectBaseUrl(endpoint, data);
     }
@@ -257,6 +271,10 @@ class HttpClient {
   }
 
   async stream(endpoint, data, onChunk) {
+    if (!this.baseUrlDetected) {
+      await this.detectBaseUrl(endpoint, data);
+    }
+
     try {
       const response = await this.client.post(endpoint, data, {
         responseType: 'stream'

@@ -277,6 +277,27 @@ class Reporter {
       };
     }
 
+    if (typeof usage.promptTokenCount === 'number' || typeof usage.candidatesTokenCount === 'number') {
+      if (redFlags.includes('usage 统计前后不一致') || issues.some((item) => item.includes('总数不一致'))) {
+        return {
+          label: 'usage 总数不闭合',
+          evidence: `promptTokenCount=${usage.promptTokenCount}, candidatesTokenCount=${usage.candidatesTokenCount}, totalTokenCount=${usage.totalTokenCount}。`
+        };
+      }
+
+      if (issues.some((item) => item.includes('缺少')) || redFlags.length > 0) {
+        return {
+          label: 'usage 透明度不足',
+          evidence: issues[0] || 'usageMetadata 字段不完整。'
+        };
+      }
+
+      return {
+        label: 'usage 透明',
+        evidence: `promptTokenCount=${usage.promptTokenCount}, candidatesTokenCount=${usage.candidatesTokenCount}, totalTokenCount=${usage.totalTokenCount}。`
+      };
+    }
+
     if (redFlags.includes('usage 统计前后不一致') || issues.some((item) => item.includes('总数不一致'))) {
       return {
         label: 'usage 总数不闭合',
@@ -313,6 +334,13 @@ class Reporter {
       return {
         label: '响应结构疑似伪兼容',
         evidence: redFlags.find((flag) => flag.includes('伪兼容')) || issues[0] || '响应结构核心字段异常。'
+      };
+    }
+
+    if (issues.some((item) => item.includes('candidates[0].content.parts[0] 结构异常'))) {
+      return {
+        label: serviceProfile?.mode === 'compatible' ? '响应结构半兼容' : '响应结构异常',
+        evidence: issues[0] || redFlags[0] || '响应结构核心字段异常。'
       };
     }
 

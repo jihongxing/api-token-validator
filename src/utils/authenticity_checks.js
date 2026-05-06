@@ -63,7 +63,7 @@ function inspectUsageTransparency({ provider, responseData, serviceProfile }) {
     data: {}
   };
 
-  const usage = responseData?.usage;
+  const usage = provider === 'gemini' ? responseData?.usageMetadata : responseData?.usage;
   result.data.usage = usage || null;
 
   if (!usage || typeof usage !== 'object') {
@@ -112,6 +112,30 @@ function inspectUsageTransparency({ provider, responseData, serviceProfile }) {
       result.score += 1.5;
     } else {
       result.issues.push('usage 中缺少 output_tokens');
+    }
+  } else if (provider === 'gemini') {
+    const prompt = usage.promptTokenCount;
+    const completion = usage.candidatesTokenCount;
+    const total = usage.totalTokenCount;
+
+    if (isPositiveInt(prompt) && isPositiveInt(completion)) {
+      result.score += 2;
+    } else {
+      result.issues.push('usageMetadata 中缺少 promptTokenCount 或 candidatesTokenCount');
+    }
+
+    if (isPositiveInt(total)) {
+      if (isPositiveInt(prompt) && isPositiveInt(completion) && total !== prompt + completion) {
+        result.issues.push('usageMetadata.totalTokenCount 与输入/输出 token 之和不一致');
+        result.redFlags.push('usage 统计前后不一致');
+      } else {
+        result.score += 1;
+      }
+    } else {
+      result.issues.push('usageMetadata 中缺少 totalTokenCount');
+      if (serviceProfile?.mode === 'official') {
+        result.redFlags.push('官方直连缺少 totalTokenCount');
+      }
     }
   }
 
@@ -189,6 +213,39 @@ function inspectResponseConsistency({ provider, responseData, serviceProfile }) 
     } else {
       result.issues.push('content[0] 不是标准文本块');
     }
+  } else if (provider === 'gemini') {
+    const candidates = responseData.candidates;
+    const firstCandidate = Array.isArray(candidates) ? candidates[0] : null;
+    const parts = firstCandidate?.content?.parts;
+    const firstPart = Array.isArray(parts) ? parts[0] : null;
+
+    if (
+      (typeof responseData.responseId === 'string' || typeof responseData.id === 'string') &&
+      Array.isArray(candidates) &&
+      candidates.length > 0
+    ) {
+      result.score += 2;
+    } else {
+      result.issues.push('缺少 responseId 或 candidates 结构');
+    }
+
+    if (typeof responseData.modelVersion === 'string' && responseData.modelVersion.trim()) {
+      result.score += 1;
+    } else if (serviceProfile?.mode === 'compatible') {
+      result.score += 0.5;
+      result.issues.push('兼容网关未回传 modelVersion');
+    } else {
+      result.issues.push('缺少 modelVersion 字段');
+    }
+
+    if (typeof firstPart?.text === 'string' || firstPart?.functionCall) {
+      result.score += 1;
+    } else {
+      result.issues.push('candidates[0].content.parts[0] 结构异常');
+      if (firstCandidate?.content && !firstPart) {
+        result.redFlags.push('消息结构存在但内容为空');
+      }
+    }
   }
 
   if (result.score <= 1) {
@@ -199,7 +256,7 @@ function inspectResponseConsistency({ provider, responseData, serviceProfile }) 
 }
 
 function normalizeReturnedModel(provider, responseData, headers) {
-  const directModel = responseData?.model;
+  const directModel = provider === 'gemini' ? responseData?.modelVersion : responseData?.model;
   if (typeof directModel === 'string' && directModel.trim()) {
     return normalizeModelId(directModel);
   }
@@ -210,6 +267,10 @@ function normalizeReturnedModel(provider, responseData, headers) {
 
   if (provider === 'openai' && typeof lowerHeaders['openai-model'] === 'string') {
     return normalizeModelId(lowerHeaders['openai-model']);
+  }
+
+  if (provider === 'gemini' && typeof responseData?.model === 'string') {
+    return normalizeModelId(responseData.model);
   }
 
   return '';

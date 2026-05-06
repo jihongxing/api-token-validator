@@ -10,8 +10,10 @@ const {
 describe('provider utils', () => {
   test('detectProvider identifies supported model families', () => {
     expect(detectProvider('claude-opus-4-6')).toBe('anthropic');
+    expect(detectProvider('gemini-2.5-flash')).toBe('gemini');
     expect(detectProvider('gpt-5.4')).toBe('openai');
     expect(detectProvider('o3-mini')).toBe('openai');
+    expect(detectProvider('deepseek-r1')).toBe('openai');
     expect(detectProvider('mystery-model')).toBe('unknown');
   });
 
@@ -30,6 +32,16 @@ describe('provider utils', () => {
     const reasoningResolution = resolveModelBenchmark('openai', 'o3-mini');
     expect(reasoningResolution.family).toBe('gpt5');
     expect(reasoningResolution.confidence).toBe(1);
+  });
+
+  test('resolveModelBenchmark maps gemini and chinese compatible families', () => {
+    const geminiResolution = resolveModelBenchmark('gemini', 'gemini-2.5-flash');
+    expect(geminiResolution.family).toBe('flash');
+    expect(geminiResolution.benchmark.features).toContain('structured_outputs');
+
+    const deepseekResolution = resolveModelBenchmark('openai', 'deepseek-r1');
+    expect(deepseekResolution.family).toBe('reasoning');
+    expect(deepseekResolution.confidence).toBe(1);
   });
 
   test('buildChatPayload maps tools for openai compatible APIs', () => {
@@ -68,6 +80,22 @@ describe('provider utils', () => {
     expect(payload.response_format).toEqual({ type: 'json_object' });
   });
 
+  test('buildChatPayload supports gemini official direct shape', () => {
+    const payload = buildChatPayload({
+      provider: 'gemini',
+      model: 'gemini-2.5-flash',
+      content: [
+        { type: 'text', text: 'Describe this image briefly.' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,abc' } }
+      ],
+      responseFormat: { type: 'json_object' }
+    });
+
+    expect(payload.contents[0].parts[0]).toEqual({ text: 'Describe this image briefly.' });
+    expect(payload.contents[0].parts[1].inlineData.mimeType).toBe('image/png');
+    expect(payload.generationConfig.responseMimeType).toBe('application/json');
+  });
+
   test('extractUsage normalizes provider usage fields', () => {
     expect(
       extractUsage(
@@ -82,11 +110,20 @@ describe('provider utils', () => {
         'openai'
       )
     ).toEqual({ inputTokens: 10, outputTokens: 5, totalTokens: 15 });
+
+    expect(
+      extractUsage(
+        { usageMetadata: { promptTokenCount: 11, candidatesTokenCount: 6, totalTokenCount: 17 } },
+        'gemini'
+      )
+    ).toEqual({ inputTokens: 11, outputTokens: 6, totalTokens: 17 });
   });
 
   test('getDefaultEndpoint returns provider routes', () => {
     expect(getDefaultEndpoint('anthropic')).toBe('/messages');
     expect(getDefaultEndpoint('openai')).toBe('/chat/completions');
+    expect(getDefaultEndpoint('gemini', 'gemini-2.5-flash')).toBe('/models/gemini-2.5-flash:generateContent');
+    expect(getDefaultEndpoint('gemini', 'gemini-2.5-flash', { stream: true })).toBe('/models/gemini-2.5-flash:streamGenerateContent?alt=sse');
   });
 
   test('extractToolCall normalizes provider tool signals', () => {
@@ -113,5 +150,20 @@ describe('provider utils', () => {
         'anthropic'
       )
     ).toEqual({ type: 'tool_use', id: 'tool_1', name: 'ping' });
+
+    expect(
+      extractToolCall(
+        {
+          candidates: [
+            {
+              content: {
+                parts: [{ functionCall: { name: 'ping', args: { ok: true } } }]
+              }
+            }
+          ]
+        },
+        'gemini'
+      )
+    ).toEqual({ name: 'ping', args: { ok: true } });
   });
 });

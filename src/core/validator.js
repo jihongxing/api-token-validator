@@ -16,7 +16,7 @@ class TokenValidator {
     this.baseUrl = config.baseUrl;
     this.apiKey = config.apiKey;
     this.model = config.model;
-    this.provider = detectProvider(config.model);
+    this.provider = detectProvider(config.model, config.baseUrl);
 
     this.tests = {
       authenticity: new AuthenticityTest(this),

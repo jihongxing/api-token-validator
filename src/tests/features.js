@@ -125,7 +125,7 @@ class FeaturesTest {
 
     try {
       const provider = this.validator.provider;
-      const endpoint = getDefaultEndpoint(provider);
+      const endpoint = getDefaultEndpoint(provider, this.validator.model, { stream: true });
       const payload = {
         ...this.buildTestPayload(TEST_CASES.streaming.prompt),
         stream: true
@@ -159,7 +159,7 @@ class FeaturesTest {
 
     try {
       const provider = this.validator.provider;
-      const endpoint = getDefaultEndpoint(provider);
+      const endpoint = getDefaultEndpoint(provider, this.validator.model);
 
       const tools = [{
         name: 'get_weather',
@@ -208,7 +208,7 @@ class FeaturesTest {
 
     try {
       const provider = this.validator.provider;
-      const endpoint = getDefaultEndpoint(provider);
+      const endpoint = getDefaultEndpoint(provider, this.validator.model);
       const payload = buildChatPayload({
         provider,
         model: this.validator.model,
@@ -241,7 +241,7 @@ class FeaturesTest {
 
     try {
       const provider = this.validator.provider;
-      const endpoint = getDefaultEndpoint(provider);
+      const endpoint = getDefaultEndpoint(provider, this.validator.model);
       const payload = buildChatPayload({
         provider,
         model: this.validator.model,

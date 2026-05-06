@@ -75,7 +75,7 @@ class BillingTest {
         return result;
       }
 
-      const endpoint = getDefaultEndpoint(provider);
+      const endpoint = getDefaultEndpoint(provider, this.validator.model);
       const testCase = TEST_CASES.tokenCounting;
       const payload = this.buildTestPayload(testCase.prompt);
 
@@ -160,7 +160,7 @@ class BillingTest {
 
     try {
       const provider = this.validator.provider;
-      const endpoint = getDefaultEndpoint(provider);
+      const endpoint = getDefaultEndpoint(provider, this.validator.model);
       const payload = this.buildTestPayload(TEST_CASES.basic.prompt);
       let profile = null;
 

@@ -13,6 +13,10 @@ function isOfficialHost(provider, hostname) {
     return hostname === 'api.anthropic.com';
   }
 
+  if (provider === 'gemini') {
+    return hostname === 'generativelanguage.googleapis.com';
+  }
+
   if (provider === 'openai') {
     return hostname === 'api.openai.com';
   }
@@ -36,6 +40,10 @@ function classifyServiceProfile({ provider, baseUrl, headers = {}, responseData 
 
   if (provider === 'anthropic' && normalizedHeaders['anthropic-version']) {
     notes.push('响应/链路中出现 anthropic 版本痕迹');
+  }
+
+  if (provider === 'gemini' && responseData?.modelVersion) {
+    notes.push('响应包含 Gemini modelVersion');
   }
 
   if (provider === 'openai' && normalizedHeaders['openai-model']) {
@@ -62,6 +70,10 @@ function looksCompatibleResponse(provider, responseData) {
 
   if (provider === 'openai') {
     return Boolean(responseData.choices || responseData.object || responseData.usage);
+  }
+
+  if (provider === 'gemini') {
+    return Boolean(responseData.candidates || responseData.responseId || responseData.usageMetadata);
   }
 
   return false;

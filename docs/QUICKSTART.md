@@ -17,6 +17,24 @@ api-validator test \
   --model claude-opus-4-7
 ```
 
+Gemini 官方直连示例：
+
+```bash
+api-validator test \
+  --base-url https://generativelanguage.googleapis.com/v1beta \
+  --api-key $GEMINI_KEY \
+  --model gemini-2.5-flash
+```
+
+中文模型兼容网关示例：
+
+```bash
+api-validator test \
+  --base-url https://api.example.com \
+  --api-key $API_KEY \
+  --model deepseek-r1
+```
+
 ### 快速测试
 
 ```bash
@@ -135,6 +153,6 @@ validateAPI().catch(console.error);
 
 ## 当前限制
 
-- 支持 OpenAI / Anthropic 兼容接口
+- 支持 OpenAI / Anthropic / Gemini 官方直连，以及 OpenAI-compatible 兼容接口
 - 复杂网关差异仍需要扩展 benchmark 规则
 - 能力题库阈值仍会继续根据真实样本校正

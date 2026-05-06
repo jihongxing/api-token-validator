@@ -45,6 +45,23 @@ describe('authenticity checks', () => {
     expect(result.redFlags).toContain('usage 统计前后不一致');
   });
 
+  test('usage transparency supports gemini usageMetadata', () => {
+    const result = inspectUsageTransparency({
+      provider: 'gemini',
+      responseData: {
+        usageMetadata: {
+          promptTokenCount: 12,
+          candidatesTokenCount: 8,
+          totalTokenCount: 20
+        }
+      },
+      serviceProfile: { mode: 'official' }
+    });
+
+    expect(result.score).toBe(3);
+    expect(result.issues).toHaveLength(0);
+  });
+
   test('response consistency flags empty choice content', () => {
     const result = inspectResponseConsistency({
       provider: 'openai',
@@ -57,5 +74,20 @@ describe('authenticity checks', () => {
     });
 
     expect(result.issues).toContain('choices[0].message.content 结构异常');
+  });
+
+  test('response consistency supports gemini structure', () => {
+    const result = inspectResponseConsistency({
+      provider: 'gemini',
+      responseData: {
+        responseId: 'resp_123',
+        modelVersion: 'gemini-2.5-flash',
+        candidates: [{ content: { parts: [{ text: 'ok' }] } }]
+      },
+      serviceProfile: { mode: 'official' }
+    });
+
+    expect(result.score).toBe(4);
+    expect(result.issues).toHaveLength(0);
   });
 });

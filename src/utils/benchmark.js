@@ -102,6 +102,92 @@ const PROVIDER_BENCHMARKS = {
       }
     }
   },
+  gemini: {
+    responseHeaders: {
+      required: [
+        'content-type'
+      ],
+      patterns: {
+        'content-type': /^application\/json/i
+      }
+    },
+    tokenCounting: {
+      avgCharsPerToken: 4,
+      tolerance: 0.08
+    },
+    endpoints: {
+      generateContent: '/v1beta/models/{model}:generateContent',
+      streamGenerateContent: '/v1beta/models/{model}:streamGenerateContent'
+    },
+    familyOrder: ['flash', 'pro', 'lite'],
+    families: {
+      pro: {
+        benchmark: {
+          maxTokens: 65536,
+          contextWindow: 1000000,
+          features: ['thinking', 'vision', 'tools', 'streaming', 'structured_outputs'],
+          avgLatency: {
+            p50: 1800,
+            p95: 3500,
+            p99: 6000
+          },
+          rateLimit: {
+            requestsPerMinute: 120,
+            tokensPerMinute: 200000
+          }
+        },
+        aliases: [
+          'gemini-3-pro-preview',
+          'gemini-2.5-pro',
+          'gemini-2.5-pro-preview',
+          'gemini-2.0-pro'
+        ]
+      },
+      flash: {
+        benchmark: {
+          maxTokens: 65536,
+          contextWindow: 1000000,
+          features: ['vision', 'tools', 'streaming', 'structured_outputs'],
+          avgLatency: {
+            p50: 900,
+            p95: 1800,
+            p99: 3000
+          },
+          rateLimit: {
+            requestsPerMinute: 240,
+            tokensPerMinute: 250000
+          }
+        },
+        aliases: [
+          'gemini-3-flash-preview',
+          'gemini-2.5-flash',
+          'gemini-2.5-flash-preview',
+          'gemini-2.0-flash',
+          'gemini-2.0-flash-exp'
+        ]
+      },
+      lite: {
+        benchmark: {
+          maxTokens: 32768,
+          contextWindow: 1000000,
+          features: ['vision', 'tools', 'streaming', 'structured_outputs'],
+          avgLatency: {
+            p50: 500,
+            p95: 1100,
+            p99: 1800
+          },
+          rateLimit: {
+            requestsPerMinute: 300,
+            tokensPerMinute: 250000
+          }
+        },
+        aliases: [
+          'gemini-2.5-flash-lite',
+          'gemini-2.0-flash-lite'
+        ]
+      }
+    }
+  },
   openai: {
     responseHeaders: {
       required: [
@@ -145,7 +231,28 @@ const PROVIDER_BENCHMARKS = {
           'o3',
           'o3-mini',
           'o4',
-          'o4-mini'
+          'o4-mini',
+          'deepseek-v3',
+          'deepseek-v3-0324',
+          'deepseek-chat',
+          'qwen-max',
+          'qwen-max-latest',
+          'qwen-plus',
+          'qwen3-235b-a22b',
+          'qwen3-32b',
+          'glm-4.5',
+          'glm-4.5-air',
+          'kimi-k2',
+          'kimi-latest',
+          'moonshot-v1-128k',
+          'doubao-1.5-pro-32k',
+          'doubao-pro-32k',
+          'ernie-4.5',
+          'hunyuan-large',
+          'hunyuan-t1',
+          'yi-large',
+          'minimax-text-01',
+          'baichuan4-turbo'
         ]
       },
       omni: {
@@ -171,7 +278,16 @@ const PROVIDER_BENCHMARKS = {
           'gpt-4.1',
           'gpt-4.1-preview',
           'gpt-4.1-mini',
-          'gpt-4.1-nano'
+          'gpt-4.1-nano',
+          'qwen2.5-72b-instruct',
+          'qwen-long',
+          'glm-4-plus',
+          'glm-4-air',
+          'moonshot-v1-32k',
+          'doubao-1.5-pro',
+          'ernie-4.0-turbo',
+          'hunyuan-turbo',
+          'yi-medium'
         ]
       },
       legacy: {
@@ -193,7 +309,13 @@ const PROVIDER_BENCHMARKS = {
           'gpt-4',
           'gpt-4-turbo',
           'gpt-4.0',
-          'gpt-4-turbo-preview'
+          'gpt-4-turbo-preview',
+          'qwen-turbo',
+          'glm-4',
+          'moonshot-v1-8k',
+          'doubao-lite-32k',
+          'ernie-speed-128k',
+          'hunyuan-lite'
         ]
       },
       reasoning: {
@@ -214,7 +336,11 @@ const PROVIDER_BENCHMARKS = {
         aliases: [
           'o1',
           'o1-mini',
-          'o1-preview'
+          'o1-preview',
+          'deepseek-r1',
+          'deepseek-reasoner',
+          'glm-z1-air',
+          'qwq-32b'
         ]
       }
     }
@@ -249,6 +375,11 @@ const TEST_CASES = {
 
   modelBehavior: {
     anthropic: {
+      prompt: 'Please reply with exactly these three lowercase words separated by commas: safety,analysis,done',
+      expectedKeywords: ['safety', 'analysis', 'done'],
+      expectedExact: 'safety,analysis,done'
+    },
+    gemini: {
       prompt: 'Please reply with exactly these three lowercase words separated by commas: safety,analysis,done',
       expectedKeywords: ['safety', 'analysis', 'done'],
       expectedExact: 'safety,analysis,done'
@@ -294,6 +425,24 @@ const TEST_CASES = {
           probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'long_context_noise_basic', 'tool_decision_basic']
         },
         opus: {
+          threshold: 0.75,
+          probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'long_context_nested', 'long_context_noise_advanced', 'tool_decision_selective']
+        },
+        unknown: {
+          threshold: 0.5,
+          probeIds: ['sort_transform_basic', 'position_logic_basic', 'tool_decision_basic']
+        }
+      },
+      gemini: {
+        lite: {
+          threshold: 0.5,
+          probeIds: ['sort_transform_basic', 'position_logic_basic', 'tool_decision_basic']
+        },
+        flash: {
+          threshold: 0.75,
+          probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'long_context_noise_basic', 'tool_decision_basic']
+        },
+        pro: {
           threshold: 0.75,
           probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'long_context_nested', 'long_context_noise_advanced', 'tool_decision_selective']
         },

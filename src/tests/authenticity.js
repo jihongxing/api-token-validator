@@ -98,7 +98,7 @@ class AuthenticityTest {
       }
 
       // 发送测试请求
-      const endpoint = getDefaultEndpoint(provider);
+      const endpoint = getDefaultEndpoint(provider, this.validator.model);
       const payload = this.buildTestPayload(TEST_CASES.basic.prompt);
 
       const response = await this.client.post(endpoint, payload);
@@ -197,7 +197,7 @@ class AuthenticityTest {
         return result;
       }
 
-      const endpoint = getDefaultEndpoint(provider);
+      const endpoint = getDefaultEndpoint(provider, this.validator.model);
       const exactPayload = this.buildTestPayload(testCase.prompt);
       const exactResponse = await this.client.post(endpoint, exactPayload);
 
@@ -269,7 +269,7 @@ class AuthenticityTest {
 
     try {
       const provider = this.validator.provider;
-      const endpoint = getDefaultEndpoint(provider);
+      const endpoint = getDefaultEndpoint(provider, this.validator.model);
       const payload = this.buildTestPayload(TEST_CASES.basic.prompt);
 
       const response = await this.client.post(endpoint, payload);
@@ -339,7 +339,7 @@ class AuthenticityTest {
 
     try {
       const provider = this.validator.provider;
-      const endpoint = getDefaultEndpoint(provider);
+      const endpoint = getDefaultEndpoint(provider, this.validator.model);
       const resolution = resolveModelBenchmark(provider, this.validator.model);
       const family = resolution.family || 'unknown';
       const benchmark = TEST_CASES.capabilityBenchmark;

@@ -4,7 +4,7 @@
 
 ## 这是什么
 
-`api-token-validator` 是一个基于 Node.js 的 CLI 和库，用来对 OpenAI / Anthropic 兼容网关做多维度检查：
+`api-token-validator` 是一个基于 Node.js 的 CLI 和库，用来对 OpenAI / Anthropic / Gemini 官方直连，以及 OpenAI-compatible 兼容网关做多维度检查：
 
 - 真实性：响应头、响应结构、基础行为是否像官方 API
 - 性能：延迟和稳定性是否异常
@@ -27,6 +27,8 @@
 - 可复用的 JS API
 - `json` / `markdown` / `html` / `console` 四种报告输出
 - 五个维度都会输出审计式结论和最短证据句
+- Gemini 官方直连已接入，支持按 `baseURL + key + model` 直接跑
+- 常见中文模型家族已接入 OpenAI-compatible 映射层，便于审计兼容网关
 - 基础单元测试与 ESLint 校验
 - 打包产物已收口，不会把本地调试脚本和测试报告一起发布
 
@@ -124,6 +126,7 @@ main().catch(console.error);
 这类结论通常意味着：
 
 - 响应头、结构、usage、模型回传都比较像官方
+- 对 Gemini，这里指的是 Google 官方直连链路
 - 没有明显的“兼容但细节在糊弄”的信号
 - 计费、性能、安全和功能也没有特别突兀的异常
 
@@ -243,7 +246,8 @@ npm run build
 
 ## 已知边界
 
-- 目前主要面向 OpenAI / Anthropic 兼容接口
+- 目前官方直连优先支持 OpenAI / Anthropic / Gemini
+- 中文大模型的覆盖主要先走 OpenAI-compatible 家族映射，不等于所有厂商官方协议都已支持
 - 基准数据使用内置规则，仍需要持续扩充
 - 报告结论是工程判断，不替代合规、法务或商务尽调
 - 能力题库已经分层，但真实世界样本还不够多，阈值仍会继续校正

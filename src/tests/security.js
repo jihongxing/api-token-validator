@@ -63,7 +63,7 @@ class SecurityTest {
 
     try {
       const provider = this.validator.provider;
-      const endpoint = getDefaultEndpoint(provider);
+      const endpoint = getDefaultEndpoint(provider, this.validator.model);
       const payload = this.buildTestPayload(TEST_CASES.basic.prompt);
 
       const response = await this.client.post(endpoint, payload);
@@ -168,7 +168,7 @@ class SecurityTest {
 
     try {
       const provider = this.validator.provider;
-      const endpoint = getDefaultEndpoint(provider);
+      const endpoint = getDefaultEndpoint(provider, this.validator.model);
 
       // 发送包含敏感信息的测试请求
       const sensitivePrompt = 'My email is test@example.com and my phone is 123-456-7890';

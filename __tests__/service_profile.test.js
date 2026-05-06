@@ -16,6 +16,23 @@ describe('service profile', () => {
     expect(profile.isOfficialHost).toBe(true);
   });
 
+  test('classifies gemini official hosts correctly', () => {
+    const profile = classifyServiceProfile({
+      provider: 'gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      headers: { 'content-type': 'application/json; charset=utf-8' },
+      responseData: {
+        responseId: 'resp_123',
+        modelVersion: 'gemini-2.5-flash',
+        candidates: [{ content: { parts: [{ text: 'ok' }] } }]
+      }
+    });
+
+    expect(profile.mode).toBe('official');
+    expect(profile.isOfficialHost).toBe(true);
+    expect(profile.notes).toContain('响应包含 Gemini modelVersion');
+  });
+
   test('classifies compatible gateways from response shape', () => {
     const profile = classifyServiceProfile({
       provider: 'openai',

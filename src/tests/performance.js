@@ -85,7 +85,7 @@ class PerformanceTest {
         result.issues.push(`使用宽松基准映射: ${resolution.family} (${resolution.matchType})`);
       }
 
-      const endpoint = getDefaultEndpoint(provider);
+      const endpoint = getDefaultEndpoint(provider, this.validator.model);
       const payload = this.buildTestPayload(TEST_CASES.basic.prompt);
 
       // 执行多次请求测量延迟
@@ -170,7 +170,7 @@ class PerformanceTest {
 
     try {
       const provider = this.validator.provider;
-      const endpoint = getDefaultEndpoint(provider);
+      const endpoint = getDefaultEndpoint(provider, this.validator.model);
       const payload = this.buildTestPayload(TEST_CASES.basic.prompt);
 
       const testRounds = 10;
@@ -240,7 +240,7 @@ class PerformanceTest {
 
     try {
       const provider = this.validator.provider;
-      const endpoint = getDefaultEndpoint(provider);
+      const endpoint = getDefaultEndpoint(provider, this.validator.model);
       const repeatedPrompt = TEST_CASES.cacheDetection.repeatPrompt;
 
       for (let i = 0; i < 3; i++) {
