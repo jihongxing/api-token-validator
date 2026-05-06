@@ -16,6 +16,7 @@
 
 ## 文档入口
 
+- [使用指南](./docs/USAGE.md)
 - [快速开始](./docs/QUICKSTART.md)
 - [项目总结](./docs/PROJECT_SUMMARY.md)
 
