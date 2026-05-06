@@ -65,6 +65,10 @@ class Reporter {
       if (serviceProfile) {
         details[name].serviceProfile = serviceProfile;
       }
+
+      if (name === 'authenticity') {
+        details[name].authenticitySummary = this.buildAuthenticitySummary(results.rawData?.authenticity, details[name]);
+      }
     }
 
     return details;
@@ -90,6 +94,141 @@ class Reporter {
     return null;
   }
 
+  buildAuthenticitySummary(rawData, detail) {
+    const format = rawData?.format || {};
+    const serviceProfile = format.serviceProfile || rawData?.headers?.serviceProfile || null;
+    const modelEcho = format.modelEcho || {};
+    const usageTransparency = format.usageTransparency || {};
+    const consistency = format.consistency || {};
+
+    const modelEchoLine = this.describeModelEcho(modelEcho, serviceProfile);
+    const usageLine = this.describeUsageTransparency(usageTransparency, serviceProfile);
+    const structureLine = this.describeResponseConsistency(consistency, serviceProfile);
+
+    const signals = [modelEchoLine, usageLine, structureLine];
+    const severity = this.inferAuthenticitySeverity(signals, detail, serviceProfile);
+    const verdict = this.inferAuthenticityVerdict(signals, serviceProfile, severity);
+
+    return {
+      serviceProfile,
+      verdict,
+      severity,
+      signals
+    };
+  }
+
+  describeModelEcho(modelEcho, serviceProfile) {
+    if (!modelEcho || !modelEcho.returnedModel) {
+      return serviceProfile?.mode === 'official'
+        ? '模型回传缺失'
+        : '模型回传未明确';
+    }
+
+    if (modelEcho.returnedModel === modelEcho.requestedModel) {
+      return '模型回传一致';
+    }
+
+    if (modelEcho.returnedFamily && modelEcho.requestedFamily && modelEcho.returnedFamily === modelEcho.requestedFamily) {
+      return '模型回传近似一致';
+    }
+
+    return '模型回传不一致';
+  }
+
+  describeUsageTransparency(usageTransparency, serviceProfile) {
+    const issues = usageTransparency?.issues || [];
+    const redFlags = usageTransparency?.redFlags || [];
+    const usage = usageTransparency?.usage || {};
+
+    if (!usage || Object.keys(usage).length === 0) {
+      return serviceProfile?.mode === 'official'
+        ? 'usage 缺失'
+        : 'usage 不透明';
+    }
+
+    if (redFlags.includes('usage 统计前后不一致') || issues.some((item) => item.includes('总数不一致'))) {
+      return 'usage 总数不闭合';
+    }
+
+    if (issues.some((item) => item.includes('缺少')) || redFlags.length > 0) {
+      return 'usage 透明度不足';
+    }
+
+    return 'usage 透明';
+  }
+
+  describeResponseConsistency(consistency, serviceProfile) {
+    const issues = consistency?.issues || [];
+    const redFlags = consistency?.redFlags || [];
+    const score = Number(consistency?.score || 0);
+
+    if (redFlags.some((flag) => flag.includes('伪兼容'))) {
+      return '响应结构疑似伪兼容';
+    }
+
+    if (score >= 3.5) {
+      return '响应结构完整';
+    }
+
+    if (score >= 2) {
+      return serviceProfile?.mode === 'compatible'
+        ? '响应结构半兼容'
+        : '响应结构基本一致';
+    }
+
+    if (issues.some((item) => item.includes('缺少 id') || item.includes('content 结构异常'))) {
+      return '响应结构半兼容';
+    }
+
+    return '响应结构不稳定';
+  }
+
+  inferAuthenticitySeverity(signals, detail, serviceProfile) {
+    const negativeSignals = signals.filter((item) =>
+      item.includes('不一致') ||
+      item.includes('不闭合') ||
+      item.includes('不透明') ||
+      item.includes('半兼容') ||
+      item.includes('异常') ||
+      item.includes('缺失')
+    ).length;
+
+    if (serviceProfile?.mode === 'official' && negativeSignals > 0) {
+      return 'high';
+    }
+
+    if (negativeSignals >= 2) {
+      return 'high';
+    }
+
+    if (negativeSignals === 1) {
+      return 'medium';
+    }
+
+    return detail?.passed ? 'low' : 'medium';
+  }
+
+  inferAuthenticityVerdict(signals, serviceProfile, severity) {
+    if (serviceProfile?.mode === 'official') {
+      if (severity === 'low') {
+        return '官方直连特征明显';
+      }
+
+      return '官方直连，但细节存在异常';
+    }
+
+    const summary = signals.join('，');
+    if (summary.includes('不一致') || summary.includes('不闭合') || summary.includes('半兼容')) {
+      return '兼容网关，但细节有糊弄痕迹';
+    }
+
+    if (serviceProfile?.mode === 'compatible') {
+      return '兼容网关，整体表现正常';
+    }
+
+    return '服务类型未明确，结论需谨慎';
+  }
+
   toConsole(report) {
     console.log('\n' + '='.repeat(60));
     console.log('📊 API Token Validator - 测试报告');
@@ -113,6 +252,13 @@ class Reporter {
       if (detail.issues.length > 0) {
         detail.issues.forEach(issue => {
           console.log(`     ⚠️  ${issue}`);
+        });
+      }
+
+      if (name === 'authenticity' && detail.authenticitySummary) {
+        console.log(`     结论: ${detail.authenticitySummary.verdict}`);
+        detail.authenticitySummary.signals.forEach((signal) => {
+          console.log(`     • ${signal}`);
         });
       }
     }
@@ -156,6 +302,16 @@ class Reporter {
     for (const [name, detail] of Object.entries(report.details)) {
       const status = detail.passed ? '✅ 通过' : '❌ 未通过';
       md += `| ${name} | ${detail.score}/${detail.maxScore} | ${detail.percentage}% | ${status} |\n`;
+    }
+
+    if (report.details.authenticity?.authenticitySummary) {
+      const summary = report.details.authenticity.authenticitySummary;
+      md += '\n## 真实性结论\n\n';
+      md += `- **结论**: ${summary.verdict}\n`;
+      summary.signals.forEach((signal) => {
+        md += `- ${signal}\n`;
+      });
+      md += '\n';
     }
 
     md += '\n## 问题详情\n\n';
@@ -207,6 +363,14 @@ class Reporter {
       `)
       .join('');
 
+    const authenticityBlock = report.details.authenticity?.authenticitySummary ? `
+      <section>
+        <h2>真实性结论</h2>
+        <p><strong>结论:</strong> ${this.escapeHtml(report.details.authenticity.authenticitySummary.verdict)}</p>
+        <ul>${report.details.authenticity.authenticitySummary.signals.map((signal) => `<li>${this.escapeHtml(signal)}</li>`).join('')}</ul>
+      </section>
+    ` : '';
+
     return `<!doctype html>
 <html lang="zh-CN">
   <head>
@@ -238,11 +402,21 @@ class Reporter {
       </thead>
       <tbody>${rows}</tbody>
     </table>
+    ${authenticityBlock}
     <h2>建议</h2>
     <ul>${report.summary.recommendations.map((item) => `<li>${item}</li>`).join('')}</ul>
     ${issueBlocks ? `<h2>问题详情</h2>${issueBlocks}` : ''}
   </body>
 </html>`;
+  }
+
+  escapeHtml(value) {
+    return String(value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 }
 

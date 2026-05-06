@@ -45,4 +45,69 @@ describe('reporting pipeline', () => {
     expect(html).toContain('API Token Validator');
     expect(html).toContain('72/100');
   });
+
+  test('reporter surfaces authenticity verdicts', () => {
+    const reporter = new Reporter();
+    const report = reporter.generate({
+      config: {
+        baseUrl: 'https://gateway.example.com',
+        model: 'gpt-4o-mini',
+        provider: 'openai',
+        testTime: '2026-05-06T00:00:00.000Z'
+      },
+      dimensions: {
+        authenticity: {
+          score: 18,
+          maxScore: 30,
+          issues: [],
+          redFlags: [],
+          passed: true
+        }
+      },
+      rawData: {
+        authenticity: {
+          format: {
+            serviceProfile: { mode: 'compatible' },
+            modelEcho: {
+              requestedModel: 'gpt-4o-mini',
+              returnedModel: 'gpt-4',
+              requestedFamily: 'omni',
+              returnedFamily: 'legacy'
+            },
+            usageTransparency: {
+              usage: {
+                prompt_tokens: 10,
+                completion_tokens: 5,
+                total_tokens: 15
+              },
+              issues: [],
+              redFlags: []
+            },
+            consistency: {
+              score: 2,
+              issues: ['choices[0].message.content 结构异常'],
+              redFlags: []
+            }
+          },
+          headers: {
+            serviceProfile: { mode: 'compatible' }
+          }
+        }
+      },
+      redFlags: [],
+      recommendations: [],
+      overallScore: 65,
+      grade: 'C'
+    });
+
+    const markdown = reporter.toMarkdown(report);
+    const html = reporter.toHTML(report);
+
+    expect(markdown).toContain('兼容网关，但细节有糊弄痕迹');
+    expect(markdown).toContain('模型回传不一致');
+    expect(markdown).toContain('usage 透明');
+    expect(markdown).toContain('响应结构半兼容');
+    expect(html).toContain('真实性结论');
+    expect(html).toContain('模型回传不一致');
+  });
 });
