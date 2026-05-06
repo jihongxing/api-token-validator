@@ -22,6 +22,24 @@ npm install -g api-token-validator
 
 这三个参数一给齐，就能开始测。
 
+### `baseUrl` 要不要自己补 `/v1`
+
+不用先猜。
+
+对于 OpenAI-compatible / Anthropic-compatible 网关：
+
+- 你传 `https://host`
+- 或者传 `https://host/v1`
+
+工具都会自动尝试适配。
+
+对于 Gemini：
+
+- 你传 `https://generativelanguage.googleapis.com`
+- 或者传 `https://generativelanguage.googleapis.com/v1beta`
+
+工具也会自动尝试适配。
+
 ## 3. 直接跑一次
 
 ```bash
