@@ -129,8 +129,10 @@ describe('reporting pipeline', () => {
     expect(markdown).toContain('响应结构半兼容');
     expect(markdown).toContain('请求 gpt-4o-mini，响应回传 gpt-4');
     expect(markdown).toContain('prompt_tokens=10, completion_tokens=5, total_tokens=15');
+    expect(markdown).toContain('能力档位真实性');
     expect(markdown).toContain('能力基准与声明相符');
     expect(html).toContain('真实性结论');
+    expect(html).toContain('能力档位真实性');
     expect(html).toContain('模型回传不一致');
     expect(html).toContain('请求 gpt-4o-mini，响应回传 gpt-4');
   });
@@ -212,7 +214,8 @@ describe('reporting pipeline', () => {
       label: '响应结构疑似伪兼容',
       evidence: '响应结构疑似伪兼容：对象字段命名与官方格式不一致'
     });
-    expect(report.details.authenticity.authenticitySummary.findings[4]).toEqual({
+    expect(report.details.authenticity.authenticitySummary.capabilityHeadline).toEqual({
+      title: '能力档位真实性',
       label: '能力基准低于声明档位',
       evidence: '声明 omni 家族，4 个能力探针仅通过 1 个，预期阈值 75%。 未通过 math_json。'
     });

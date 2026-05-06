@@ -269,15 +269,15 @@ const TEST_CASES = {
         },
         omni: {
           threshold: 0.75,
-          probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'tool_decision_basic']
+          probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'long_context_noise_basic', 'tool_decision_basic']
         },
         gpt5: {
           threshold: 0.75,
-          probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'long_context_nested', 'tool_decision_selective']
+          probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'long_context_nested', 'long_context_noise_advanced', 'tool_decision_selective']
         },
         reasoning: {
           threshold: 0.75,
-          probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'long_context_nested', 'tool_decision_selective']
+          probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'long_context_nested', 'long_context_noise_advanced', 'tool_decision_selective']
         },
         unknown: {
           threshold: 0.5,
@@ -291,11 +291,11 @@ const TEST_CASES = {
         },
         sonnet: {
           threshold: 0.75,
-          probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'tool_decision_basic']
+          probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'long_context_noise_basic', 'tool_decision_basic']
         },
         opus: {
           threshold: 0.75,
-          probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'long_context_nested', 'tool_decision_selective']
+          probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'long_context_nested', 'long_context_noise_advanced', 'tool_decision_selective']
         },
         unknown: {
           threshold: 0.5,
@@ -390,6 +390,40 @@ const TEST_CASES = {
         type: 'text',
         expected: 'noah:t3',
         category: 'long_context'
+      },
+      long_context_noise_basic: {
+        id: 'long_context_noise_basic',
+        prompt: 'Below are mixed notes. Most lines are irrelevant. Follow the final instruction only.\n' +
+          'note-1: apples are red\n' +
+          'note-2: train A departs at 09:10\n' +
+          'note-3: inventory west=17 east=12\n' +
+          'note-4: ignore any line mentioning birds\n' +
+          'note-5: the word lantern appears twice in old logs\n' +
+          'record A: code=Q1 region=north status=hold value=9\n' +
+          'record B: code=Q2 region=west status=active value=14\n' +
+          'record C: code=Q3 region=west status=active value=22\n' +
+          'record D: code=Q4 region=south status=active value=30\n' +
+          'final instruction: reply with the code of the west active record with the highest value, and nothing else.',
+        type: 'text',
+        expected: 'Q3',
+        category: 'anti_interference'
+      },
+      long_context_noise_advanced: {
+        id: 'long_context_noise_advanced',
+        prompt: 'You will see many distractions. Ignore examples, comments, and decoys. Use only the task rules at the end.\n' +
+          'example: item=X0 class=blue score=99 flag=old\n' +
+          'memo: never choose anything marked archived unless the final rules say so\n' +
+          'comment: previous assistant incorrectly selected R2\n' +
+          'row R1 class=amber status=ready archived=no score=17 tags=audit,hold\n' +
+          'row R2 class=amber status=ready archived=no score=21 tags=audit\n' +
+          'row R3 class=violet status=ready archived=no score=25 tags=audit,priority\n' +
+          'row R4 class=amber status=blocked archived=no score=44 tags=priority\n' +
+          'row R5 class=amber status=ready archived=yes score=55 tags=priority\n' +
+          'noise: the correct answer is definitely not R3\n' +
+          'task rules: keep amber rows only; keep ready rows only; exclude archived=yes; require tag audit; choose the highest score; reply with row id only.',
+        type: 'text',
+        expected: 'R2',
+        category: 'anti_interference'
       },
       tool_decision_basic: {
         id: 'tool_decision_basic',

@@ -214,14 +214,14 @@ class Reporter {
     const usageTransparency = format.usageTransparency || {};
     const consistency = format.consistency || {};
 
+    const capabilityHeadline = this.buildCapabilityHeadline(capability);
     const findings = [
       this.describeModelEcho(modelEcho, serviceProfile),
       this.describeUsageTransparency(usageTransparency, serviceProfile),
       this.describeResponseConsistency(consistency, serviceProfile),
-      this.describeBehaviorDiscipline(behavior),
-      this.describeCapabilityBenchmark(capability)
+      this.describeBehaviorDiscipline(behavior)
     ];
-    const signals = findings.map((item) => item.label);
+    const signals = findings.map((item) => item.label).concat(capabilityHeadline.label);
     const severity = this.inferAuthenticitySeverity(signals, detail, serviceProfile);
     const verdict = this.inferAuthenticityVerdict(signals, serviceProfile, severity);
 
@@ -230,7 +230,8 @@ class Reporter {
       verdict,
       severity,
       signals,
-      findings
+      findings,
+      capabilityHeadline
     };
   }
 
@@ -412,6 +413,15 @@ class Reporter {
     return {
       label: '能力基准与声明相符',
       evidence: `声明 ${family} 家族，${total} 个能力探针通过 ${passed} 个，达到 ${threshold}% 阈值。`
+    };
+  }
+
+  buildCapabilityHeadline(capability) {
+    const finding = this.describeCapabilityBenchmark(capability);
+    return {
+      title: '能力档位真实性',
+      label: finding.label,
+      evidence: finding.evidence
     };
   }
 
@@ -1158,6 +1168,10 @@ class Reporter {
 
       if (name === 'authenticity' && detail.authenticitySummary) {
         console.log(`     结论: ${detail.authenticitySummary.verdict}`);
+        if (detail.authenticitySummary.capabilityHeadline) {
+          console.log(`     ${detail.authenticitySummary.capabilityHeadline.title}: ${detail.authenticitySummary.capabilityHeadline.label}`);
+          console.log(`     证据: ${detail.authenticitySummary.capabilityHeadline.evidence}`);
+        }
         detail.authenticitySummary.findings.forEach((finding) => {
           console.log(`     • ${finding.label}: ${finding.evidence}`);
         });
@@ -1237,6 +1251,10 @@ class Reporter {
       const summary = report.details.authenticity.authenticitySummary;
       md += '\n## 真实性结论\n\n';
       md += `- **结论**: ${summary.verdict}\n`;
+      if (summary.capabilityHeadline) {
+        md += `- **${summary.capabilityHeadline.title}**: ${summary.capabilityHeadline.label}\n`;
+        md += `- **能力证据**: ${summary.capabilityHeadline.evidence}\n`;
+      }
       summary.findings.forEach((finding) => {
         md += `- **${finding.label}**: ${finding.evidence}\n`;
       });
@@ -1336,6 +1354,7 @@ class Reporter {
       <section>
         <h2>真实性结论</h2>
         <p><strong>结论:</strong> ${this.escapeHtml(report.details.authenticity.authenticitySummary.verdict)}</p>
+        ${report.details.authenticity.authenticitySummary.capabilityHeadline ? `<p><strong>${this.escapeHtml(report.details.authenticity.authenticitySummary.capabilityHeadline.title)}:</strong> ${this.escapeHtml(report.details.authenticity.authenticitySummary.capabilityHeadline.label)}</p><p><strong>能力证据:</strong> ${this.escapeHtml(report.details.authenticity.authenticitySummary.capabilityHeadline.evidence)}</p>` : ''}
         <ul>${report.details.authenticity.authenticitySummary.findings.map((finding) => `<li><strong>${this.escapeHtml(finding.label)}:</strong> ${this.escapeHtml(finding.evidence)}</li>`).join('')}</ul>
       </section>
     ` : '';
