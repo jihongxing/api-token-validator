@@ -180,4 +180,74 @@ describe('reporting pipeline', () => {
       evidence: '响应结构疑似伪兼容：对象字段命名与官方格式不一致'
     });
   });
+
+  test('reporter surfaces billing verdicts with evidence', () => {
+    const reporter = new Reporter();
+    const report = reporter.generate({
+      config: {
+        baseUrl: 'https://gateway.example.com',
+        model: 'gpt-4o-mini',
+        provider: 'openai',
+        testTime: '2026-05-06T00:00:00.000Z'
+      },
+      dimensions: {
+        billing: {
+          score: 12,
+          maxScore: 25,
+          issues: ['Token 计数严重偏差 58%', '相同请求的 token 计数不一致，最大偏差 34%'],
+          redFlags: ['Token 计数偏差过大', '疑似虚报 token 消耗']
+        }
+      },
+      rawData: {
+        billing: {
+          tokenCounting: {
+            data: {
+              expected: 24,
+              actual: 38,
+              deviation: 0.58,
+              tolerance: 0.12,
+              serviceProfile: { mode: 'compatible' }
+            },
+            issues: ['Token 计数严重偏差 58%'],
+            redFlags: ['疑似虚报 token 消耗']
+          },
+          consistency: {
+            data: {
+              usages: [
+                { inputTokens: 30, outputTokens: 5, totalTokens: 35 },
+                { inputTokens: 31, outputTokens: 5, totalTokens: 36 },
+                { inputTokens: 42, outputTokens: 6, totalTokens: 48 }
+              ],
+              serviceProfile: { mode: 'compatible' }
+            },
+            issues: ['相同请求的 token 计数不一致，最大偏差 34%'],
+            redFlags: []
+          }
+        }
+      },
+      redFlags: [],
+      recommendations: [],
+      overallScore: 54,
+      grade: 'D'
+    });
+
+    const markdown = reporter.toMarkdown(report);
+    const html = reporter.toHTML(report);
+
+    expect(report.details.billing.billingSummary.verdict).toBe('兼容网关计费可疑');
+    expect(report.details.billing.billingSummary.findings[0]).toEqual({
+      label: 'token 计数疑似虚高',
+      evidence: '预估 input_tokens=24，实报 input_tokens=38，偏差 58%，容忍阈值 12%。'
+    });
+    expect(report.details.billing.billingSummary.findings[1]).toEqual({
+      label: '多次计费不一致',
+      evidence: '3 次请求 input_tokens=30 / 31 / 42，最大偏差 35%。'
+    });
+    expect(markdown).toContain('## 计费结论');
+    expect(markdown).toContain('兼容网关计费可疑');
+    expect(markdown).toContain('token 计数疑似虚高');
+    expect(markdown).toContain('预估 input_tokens=24，实报 input_tokens=38');
+    expect(html).toContain('计费结论');
+    expect(html).toContain('多次计费不一致');
+  });
 });

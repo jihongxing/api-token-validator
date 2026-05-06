@@ -40,14 +40,14 @@ class BillingTest {
       results.score += tokenTest.score;
       results.issues.push(...tokenTest.issues);
       results.redFlags.push(...tokenTest.redFlags);
-      results.rawData.tokenCounting = tokenTest.data;
+      results.rawData.tokenCounting = tokenTest;
 
       // 2. 计费一致性 (10分)
       const consistencyTest = await this.testBillingConsistency();
       results.score += consistencyTest.score;
       results.issues.push(...consistencyTest.issues);
       results.redFlags.push(...consistencyTest.redFlags);
-      results.rawData.consistency = consistencyTest.data;
+      results.rawData.consistency = consistencyTest;
 
     } catch (error) {
       results.issues.push(`计费测试失败: ${error.message}`);

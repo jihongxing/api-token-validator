@@ -49,7 +49,8 @@ class Reporter {
 
       // 添加 billing 维度的详细数据
       if (name === 'billing' && results.rawData?.billing?.tokenCounting) {
-        const tokenData = results.rawData.billing.tokenCounting;
+        const tokenCheck = results.rawData.billing.tokenCounting;
+        const tokenData = tokenCheck.data || tokenCheck;
         if (tokenData.expected && tokenData.actual) {
           details[name].tokenDeviation = {
             expected: tokenData.expected,
@@ -69,6 +70,10 @@ class Reporter {
       if (name === 'authenticity') {
         details[name].authenticitySummary = this.buildAuthenticitySummary(results.rawData?.authenticity, details[name]);
       }
+
+      if (name === 'billing') {
+        details[name].billingSummary = this.buildBillingSummary(results.rawData?.billing, details[name]);
+      }
     }
 
     return details;
@@ -84,7 +89,11 @@ class Reporter {
     }
 
     if (name === 'billing') {
-      return rawData.tokenCounting?.serviceProfile || rawData.consistency?.serviceProfile || null;
+      return rawData.tokenCounting?.serviceProfile ||
+        rawData.tokenCounting?.data?.serviceProfile ||
+        rawData.consistency?.serviceProfile ||
+        rawData.consistency?.data?.serviceProfile ||
+        null;
     }
 
     if (name === 'authenticity') {
@@ -92,6 +101,33 @@ class Reporter {
     }
 
     return null;
+  }
+
+  buildBillingSummary(rawData, detail) {
+    const tokenCounting = rawData?.tokenCounting || {};
+    const consistency = rawData?.consistency || {};
+    const serviceProfile =
+      tokenCounting?.data?.serviceProfile ||
+      tokenCounting?.serviceProfile ||
+      consistency?.data?.serviceProfile ||
+      consistency?.serviceProfile ||
+      null;
+
+    const findings = [
+      this.describeTokenCounting(tokenCounting, serviceProfile),
+      this.describeBillingConsistency(consistency, serviceProfile)
+    ];
+    const signals = findings.map((item) => item.label);
+    const severity = this.inferBillingSeverity(signals, detail, serviceProfile);
+    const verdict = this.inferBillingVerdict(signals, serviceProfile, severity);
+
+    return {
+      serviceProfile,
+      verdict,
+      severity,
+      signals,
+      findings
+    };
   }
 
   buildAuthenticitySummary(rawData, detail) {
@@ -287,6 +323,169 @@ class Reporter {
     return '服务类型未明确，结论需谨慎';
   }
 
+  describeTokenCounting(tokenCounting, serviceProfile) {
+    const data = tokenCounting?.data || tokenCounting || {};
+    const issues = tokenCounting?.issues || [];
+    const redFlags = tokenCounting?.redFlags || [];
+    const expected = Number(data.expected || 0);
+    const actual = Number(data.actual || data.usage?.inputTokens || 0);
+    const deviation = typeof data.deviation === 'number'
+      ? data.deviation
+      : expected > 0 ? Math.abs(actual - expected) / expected : null;
+    const tolerance = typeof data.tolerance === 'number' ? data.tolerance : null;
+
+    if (!actual) {
+      return {
+        label: serviceProfile?.mode === 'official' ? 'token 计数缺失' : 'token 计数不透明',
+        evidence: '响应没有返回可核对的 input token 统计。'
+      };
+    }
+
+    if (redFlags.includes('疑似虚报 token 消耗') || issues.some((item) => item.includes('严重偏差'))) {
+      return {
+        label: 'token 计数疑似虚高',
+        evidence: this.formatTokenCountingEvidence(expected, actual, deviation, tolerance)
+      };
+    }
+
+    if (issues.some((item) => item.includes('偏差较大'))) {
+      return {
+        label: 'token 计数偏高',
+        evidence: this.formatTokenCountingEvidence(expected, actual, deviation, tolerance)
+      };
+    }
+
+    if (issues.some((item) => item.includes('偏差'))) {
+      return {
+        label: actual >= expected ? 'token 计数轻微偏高' : 'token 计数轻微偏低',
+        evidence: this.formatTokenCountingEvidence(expected, actual, deviation, tolerance)
+      };
+    }
+
+    return {
+      label: 'token 计数基本吻合',
+      evidence: this.formatTokenCountingEvidence(expected, actual, deviation, tolerance)
+    };
+  }
+
+  describeBillingConsistency(consistency, serviceProfile) {
+    const data = consistency?.data || consistency || {};
+    const issues = consistency?.issues || [];
+    const usages = Array.isArray(data.usages) ? data.usages : [];
+    const inputTokens = usages
+      .map((usage) => usage?.inputTokens)
+      .filter((value) => typeof value === 'number' && value > 0);
+
+    if (inputTokens.length === 0) {
+      return {
+        label: serviceProfile?.mode === 'official' ? '多次计费缺少统计' : '多次计费不透明',
+        evidence: '重复请求没有返回稳定可比的 input token 统计。'
+      };
+    }
+
+    const maxDiff = Math.max(...inputTokens) - Math.min(...inputTokens);
+    const avgTokens = inputTokens.reduce((sum, value) => sum + value, 0) / inputTokens.length;
+    const diffPercent = avgTokens > 0 ? maxDiff / avgTokens : 0;
+    const evidence = `${inputTokens.length} 次请求 input_tokens=${inputTokens.join(' / ')}，最大偏差 ${Math.round(diffPercent * 100)}%。`;
+
+    if (issues.some((item) => item.includes('不一致'))) {
+      return {
+        label: '多次计费不一致',
+        evidence
+      };
+    }
+
+    if (issues.some((item) => item.includes('缺少可用 token 统计'))) {
+      return {
+        label: '多次计费统计不完整',
+        evidence: issues[0]
+      };
+    }
+
+    if (diffPercent > (serviceProfile?.mode === 'official' ? 0.05 : 0.1)) {
+      return {
+        label: '多次计费轻微波动',
+        evidence
+      };
+    }
+
+    return {
+      label: '多次计费一致',
+      evidence
+    };
+  }
+
+  inferBillingSeverity(signals, detail, serviceProfile) {
+    if (signals.some((item) => item.includes('疑似虚高') || item.includes('不一致'))) {
+      return 'high';
+    }
+
+    const negativeSignals = signals.filter((item) =>
+      item.includes('偏高') ||
+      item.includes('偏低') ||
+      item.includes('缺失') ||
+      item.includes('不透明') ||
+      item.includes('不完整') ||
+      item.includes('波动')
+    ).length;
+
+    if (serviceProfile?.mode === 'official' && negativeSignals > 0) {
+      return 'high';
+    }
+
+    if (negativeSignals >= 2) {
+      return 'high';
+    }
+
+    if (negativeSignals === 1) {
+      return 'medium';
+    }
+
+    return detail?.passed ? 'low' : 'medium';
+  }
+
+  inferBillingVerdict(signals, serviceProfile, severity) {
+    if (serviceProfile?.mode === 'official') {
+      if (severity === 'low') {
+        return '计费表现与官方口径一致';
+      }
+
+      return '计费存在异常，建议复核';
+    }
+
+    const summary = signals.join('，');
+    if (
+      summary.includes('疑似虚高') ||
+      summary.includes('不一致') ||
+      summary.includes('偏高') ||
+      summary.includes('缺失') ||
+      summary.includes('不透明') ||
+      summary.includes('不完整')
+    ) {
+      return '兼容网关计费可疑';
+    }
+
+    if (serviceProfile?.mode === 'compatible') {
+      return '兼容网关计费基本自洽';
+    }
+
+    return '计费证据不足，结论需谨慎';
+  }
+
+  formatTokenCountingEvidence(expected, actual, deviation, tolerance) {
+    const parts = [`预估 input_tokens=${expected}`, `实报 input_tokens=${actual}`];
+
+    if (typeof deviation === 'number') {
+      parts.push(`偏差 ${Math.round(deviation * 100)}%`);
+    }
+
+    if (typeof tolerance === 'number') {
+      parts.push(`容忍阈值 ${Math.round(tolerance * 100)}%`);
+    }
+
+    return `${parts.join('，')}。`;
+  }
+
   toConsole(report) {
     console.log('\n' + '='.repeat(60));
     console.log('📊 API Token Validator - 测试报告');
@@ -316,6 +515,13 @@ class Reporter {
       if (name === 'authenticity' && detail.authenticitySummary) {
         console.log(`     结论: ${detail.authenticitySummary.verdict}`);
         detail.authenticitySummary.findings.forEach((finding) => {
+          console.log(`     • ${finding.label}: ${finding.evidence}`);
+        });
+      }
+
+      if (name === 'billing' && detail.billingSummary) {
+        console.log(`     结论: ${detail.billingSummary.verdict}`);
+        detail.billingSummary.findings.forEach((finding) => {
           console.log(`     • ${finding.label}: ${finding.evidence}`);
         });
       }
@@ -365,6 +571,16 @@ class Reporter {
     if (report.details.authenticity?.authenticitySummary) {
       const summary = report.details.authenticity.authenticitySummary;
       md += '\n## 真实性结论\n\n';
+      md += `- **结论**: ${summary.verdict}\n`;
+      summary.findings.forEach((finding) => {
+        md += `- **${finding.label}**: ${finding.evidence}\n`;
+      });
+      md += '\n';
+    }
+
+    if (report.details.billing?.billingSummary) {
+      const summary = report.details.billing.billingSummary;
+      md += '## 计费结论\n\n';
       md += `- **结论**: ${summary.verdict}\n`;
       summary.findings.forEach((finding) => {
         md += `- **${finding.label}**: ${finding.evidence}\n`;
@@ -429,6 +645,14 @@ class Reporter {
       </section>
     ` : '';
 
+    const billingBlock = report.details.billing?.billingSummary ? `
+      <section>
+        <h2>计费结论</h2>
+        <p><strong>结论:</strong> ${this.escapeHtml(report.details.billing.billingSummary.verdict)}</p>
+        <ul>${report.details.billing.billingSummary.findings.map((finding) => `<li><strong>${this.escapeHtml(finding.label)}:</strong> ${this.escapeHtml(finding.evidence)}</li>`).join('')}</ul>
+      </section>
+    ` : '';
+
     return `<!doctype html>
 <html lang="zh-CN">
   <head>
@@ -461,6 +685,7 @@ class Reporter {
       <tbody>${rows}</tbody>
     </table>
     ${authenticityBlock}
+    ${billingBlock}
     <h2>建议</h2>
     <ul>${report.summary.recommendations.map((item) => `<li>${item}</li>`).join('')}</ul>
     ${issueBlocks ? `<h2>问题详情</h2>${issueBlocks}` : ''}
