@@ -6,6 +6,11 @@ const TokenValidator = require('./core/validator');
 const Reporter = require('./core/reporter');
 const { BENCHMARKS, TEST_CASES, RED_FLAGS } = require('./utils/benchmark');
 const { classifyServiceProfile } = require('./utils/service_profile');
+const {
+  inspectModelEcho,
+  inspectResponseConsistency,
+  inspectUsageTransparency
+} = require('./utils/authenticity_checks');
 
 module.exports = {
   TokenValidator,
@@ -13,5 +18,8 @@ module.exports = {
   BENCHMARKS,
   TEST_CASES,
   RED_FLAGS,
-  classifyServiceProfile
+  classifyServiceProfile,
+  inspectModelEcho,
+  inspectResponseConsistency,
+  inspectUsageTransparency
 };

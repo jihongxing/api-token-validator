@@ -13,6 +13,11 @@ const {
   classifyServiceProfile,
   normalizeHeaders
 } = require('../utils/service_profile');
+const {
+  inspectModelEcho,
+  inspectResponseConsistency,
+  inspectUsageTransparency
+} = require('../utils/authenticity_checks');
 
 class AuthenticityTest {
   constructor(validator) {
@@ -249,32 +254,30 @@ class AuthenticityTest {
       });
       result.data.serviceProfile = profile;
 
-      // 检查响应结构
-      if (provider === 'anthropic') {
-        if (response.data.id && response.data.content && response.data.usage) {
-          result.score += 5;
-        } else {
-          result.issues.push('响应结构不符合 Anthropic API 规范');
-        }
+      const consistencyCheck = inspectResponseConsistency({
+        provider,
+        responseData: response.data,
+        serviceProfile: profile
+      });
+      const usageCheck = inspectUsageTransparency({
+        provider,
+        responseData: response.data,
+        serviceProfile: profile
+      });
+      const modelEchoCheck = inspectModelEcho({
+        provider,
+        requestedModel: this.validator.model,
+        responseData: response.data,
+        headers: response.headers,
+        serviceProfile: profile
+      });
 
-        if (response.data.usage && response.data.usage.input_tokens && response.data.usage.output_tokens) {
-          result.score += 5;
-        } else {
-          result.issues.push('缺少 token 使用统计');
-        }
-      } else if (provider === 'openai') {
-        if (response.data.id && response.data.choices && response.data.usage) {
-          result.score += 5;
-        } else {
-          result.issues.push('响应结构不符合 OpenAI API 规范');
-        }
-
-        if (response.data.usage && response.data.usage.prompt_tokens && response.data.usage.completion_tokens) {
-          result.score += 5;
-        } else {
-          result.issues.push('缺少 token 使用统计');
-        }
-      }
+      result.score += consistencyCheck.score + usageCheck.score + modelEchoCheck.score;
+      result.issues.push(...consistencyCheck.issues, ...usageCheck.issues, ...modelEchoCheck.issues);
+      result.redFlags.push(...consistencyCheck.redFlags, ...usageCheck.redFlags, ...modelEchoCheck.redFlags);
+      result.data.consistency = consistencyCheck.data;
+      result.data.usageTransparency = usageCheck.data;
+      result.data.modelEcho = modelEchoCheck.data;
 
       if (profile.mode === 'compatible') {
         result.issues.push('检测到兼容网关：响应结构可信，但不按官方直连完全等价处理');
