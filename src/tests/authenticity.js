@@ -9,6 +9,10 @@ const {
   extractResponseText,
   getDefaultEndpoint
 } = require('../utils/provider');
+const {
+  classifyServiceProfile,
+  normalizeHeaders
+} = require('../utils/service_profile');
 
 class AuthenticityTest {
   constructor(validator) {
@@ -37,6 +41,7 @@ class AuthenticityTest {
       results.issues.push(...headerTest.issues);
       results.redFlags.push(...headerTest.redFlags);
       results.rawData.headers = headerTest.data;
+      results.rawData.serviceProfile = headerTest.data.serviceProfile;
 
       // 2. 模型行为验证 (10分)
       const behaviorTest = await this.testModelBehavior();
@@ -90,6 +95,14 @@ class AuthenticityTest {
       }
 
       result.data.headers = response.headers;
+      result.data.serviceProfile = classifyServiceProfile({
+        provider,
+        baseUrl: this.validator.baseUrl,
+        headers: response.headers,
+        responseData: response.data
+      });
+      const headerMap = normalizeHeaders(response.headers);
+      const profile = result.data.serviceProfile;
 
       // 检查必需的响应头
       const requiredHeaders = benchmark.responseHeaders.required;
@@ -102,11 +115,24 @@ class AuthenticityTest {
         }
       }
 
-      if (missingHeaders.length === 0) {
-        result.score += 5;
+      if (profile.mode === 'official') {
+        if (missingHeaders.length === 0) {
+          result.score += 5;
+        } else {
+          result.issues.push(`缺少必需响应头: ${missingHeaders.join(', ')}`);
+          result.redFlags.push(RED_FLAGS.missingRequiredHeaders.message);
+        }
       } else {
-        result.issues.push(`缺少必需响应头: ${missingHeaders.join(', ')}`);
-        result.redFlags.push(RED_FLAGS.missingRequiredHeaders.message);
+        const genericSignals = [
+          'x-request-id',
+          'request-id',
+          'content-type'
+        ].filter((header) => headerMap[header]).length;
+
+        result.score += genericSignals >= 2 ? 5 : genericSignals >= 1 ? 3 : 1;
+        if (missingHeaders.length > 0) {
+          result.issues.push(`兼容网关未暴露完整官方响应头: ${missingHeaders.join(', ')}`);
+        }
       }
 
       // 检查响应头格式
@@ -126,6 +152,10 @@ class AuthenticityTest {
 
       if (formatTotal > 0) {
         result.score += Math.round((formatMatches / formatTotal) * 5);
+      }
+
+      if (profile.mode !== 'official' && formatMatches === 0) {
+        result.issues.push('未发现可验证的官方响应头格式，按兼容实现处理');
       }
 
     } catch (error) {
@@ -211,6 +241,13 @@ class AuthenticityTest {
       }
 
       result.data.response = response.data;
+      const profile = classifyServiceProfile({
+        provider,
+        baseUrl: this.validator.baseUrl,
+        headers: response.headers,
+        responseData: response.data
+      });
+      result.data.serviceProfile = profile;
 
       // 检查响应结构
       if (provider === 'anthropic') {
@@ -237,6 +274,12 @@ class AuthenticityTest {
         } else {
           result.issues.push('缺少 token 使用统计');
         }
+      }
+
+      if (profile.mode === 'compatible') {
+        result.issues.push('检测到兼容网关：响应结构可信，但不按官方直连完全等价处理');
+      } else if (profile.mode === 'unknown') {
+        result.issues.push('服务类型未能明确识别，真实性结论应谨慎解读');
       }
 
     } catch (error) {

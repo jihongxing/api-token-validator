@@ -60,9 +60,34 @@ class Reporter {
           };
         }
       }
+
+      const serviceProfile = this.extractServiceProfile(name, results.rawData?.[name]);
+      if (serviceProfile) {
+        details[name].serviceProfile = serviceProfile;
+      }
     }
 
     return details;
+  }
+
+  extractServiceProfile(name, rawData) {
+    if (!rawData) {
+      return null;
+    }
+
+    if (rawData.serviceProfile) {
+      return rawData.serviceProfile;
+    }
+
+    if (name === 'billing') {
+      return rawData.tokenCounting?.serviceProfile || rawData.consistency?.serviceProfile || null;
+    }
+
+    if (name === 'authenticity') {
+      return rawData.headers?.serviceProfile || rawData.format?.serviceProfile || null;
+    }
+
+    return null;
   }
 
   toConsole(report) {

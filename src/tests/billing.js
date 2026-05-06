@@ -9,6 +9,10 @@ const {
   extractUsage,
   getDefaultEndpoint
 } = require('../utils/provider');
+const {
+  classifyServiceProfile,
+  getBillingTolerance
+} = require('../utils/service_profile');
 
 class BillingTest {
   constructor(validator) {
@@ -84,7 +88,14 @@ class BillingTest {
 
       // 提取 token 使用数据
       const usage = extractUsage(response.data, provider);
+      const profile = classifyServiceProfile({
+        provider,
+        baseUrl: this.validator.baseUrl,
+        headers: response.headers,
+        responseData: response.data
+      });
       result.data.usage = usage;
+      result.data.serviceProfile = profile;
 
       if (!usage.inputTokens || !usage.outputTokens) {
         result.issues.push('无法获取 token 使用数据');
@@ -94,11 +105,12 @@ class BillingTest {
 
       // 估算预期 token 数
       const expectedInputTokens = Math.ceil(testCase.prompt.length / benchmark.tokenCounting.avgCharsPerToken);
-      const tolerance = benchmark.tokenCounting.tolerance;
+      const tolerance = getBillingTolerance(benchmark.tokenCounting.tolerance, profile.mode);
 
       result.data.expected = expectedInputTokens;
       result.data.actual = usage.inputTokens;
       result.data.deviation = Math.abs(usage.inputTokens - expectedInputTokens) / expectedInputTokens;
+      result.data.tolerance = tolerance;
 
       // 检查偏差
       if (result.data.deviation <= tolerance) {
@@ -118,6 +130,10 @@ class BillingTest {
       // 检查是否虚报 token
       if (usage.inputTokens > expectedInputTokens * (1 + tolerance * 3)) {
         result.redFlags.push('疑似虚报 token 消耗');
+      }
+
+      if (profile.mode === 'compatible' && result.data.deviation > benchmark.tokenCounting.tolerance) {
+        result.issues.push('兼容网关已使用宽松 token 容忍度');
       }
 
     } catch (error) {
@@ -140,6 +156,7 @@ class BillingTest {
       const provider = this.validator.provider;
       const endpoint = getDefaultEndpoint(provider);
       const payload = this.buildTestPayload(TEST_CASES.basic.prompt);
+      let profile = null;
 
       // 多次请求相同内容，检查计费一致性
       const usages = [];
@@ -150,6 +167,14 @@ class BillingTest {
         if (response.success) {
           const usage = extractUsage(response.data, provider);
           usages.push(usage);
+          if (!profile) {
+            profile = classifyServiceProfile({
+              provider,
+              baseUrl: this.validator.baseUrl,
+              headers: response.headers,
+              responseData: response.data
+            });
+          }
         }
         await this.sleep(1000);
       }
@@ -160,10 +185,12 @@ class BillingTest {
       }
 
       result.data.usages = usages;
+      result.data.serviceProfile = profile;
 
       // 检查 input tokens 是否一致
       const inputTokens = usages.map(u => u.inputTokens);
       const inputTokensSet = new Set(inputTokens);
+      const strictTolerance = profile?.mode === 'official' ? 0.05 : profile?.mode === 'compatible' ? 0.1 : 0.12;
 
       if (inputTokensSet.size === 1) {
         result.score = 10; // 完全一致
@@ -172,14 +199,19 @@ class BillingTest {
         const avgTokens = inputTokens.reduce((a, b) => a + b, 0) / inputTokens.length;
         const diffPercent = maxDiff / avgTokens;
 
-        if (diffPercent <= 0.05) {
+        if (diffPercent <= strictTolerance) {
           result.score = 8; // 偏差 ≤5%
-        } else if (diffPercent <= 0.10) {
+        } else if (diffPercent <= strictTolerance * 2) {
           result.score = 6; // 偏差 ≤10%
         } else {
           result.score = 4; // 偏差 >10%
           result.issues.push(`相同请求的 token 计数不一致，最大偏差 ${Math.round(diffPercent * 100)}%`);
         }
+      }
+
+      const missingUsageCount = usages.filter((usage) => !usage.inputTokens).length;
+      if (missingUsageCount > 0) {
+        result.issues.push(`${missingUsageCount}/${usages.length} 次请求缺少可用 token 统计`);
       }
 
     } catch (error) {
