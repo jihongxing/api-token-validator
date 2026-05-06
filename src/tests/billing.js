@@ -1,0 +1,208 @@
+/**
+ * 计费准确性测试
+ */
+
+const HttpClient = require('../utils/http_client');
+const { BENCHMARKS, TEST_CASES, RED_FLAGS } = require('../utils/benchmark');
+const {
+  buildChatPayload,
+  extractUsage,
+  getDefaultEndpoint
+} = require('../utils/provider');
+
+class BillingTest {
+  constructor(validator) {
+    this.validator = validator;
+    this.client = new HttpClient({
+      baseUrl: validator.baseUrl,
+      apiKey: validator.apiKey,
+      provider: validator.provider
+    });
+    this.maxScore = 25;
+  }
+
+  async run() {
+    const results = {
+      score: 0,
+      maxScore: this.maxScore,
+      issues: [],
+      redFlags: [],
+      rawData: {}
+    };
+
+    try {
+      // 1. Token 计数准确性 (15分)
+      const tokenTest = await this.testTokenCounting();
+      results.score += tokenTest.score;
+      results.issues.push(...tokenTest.issues);
+      results.redFlags.push(...tokenTest.redFlags);
+      results.rawData.tokenCounting = tokenTest.data;
+
+      // 2. 计费一致性 (10分)
+      const consistencyTest = await this.testBillingConsistency();
+      results.score += consistencyTest.score;
+      results.issues.push(...consistencyTest.issues);
+      results.redFlags.push(...consistencyTest.redFlags);
+      results.rawData.consistency = consistencyTest.data;
+
+    } catch (error) {
+      results.issues.push(`计费测试失败: ${error.message}`);
+    }
+
+    return results;
+  }
+
+  async testTokenCounting() {
+    const result = {
+      score: 0,
+      maxScore: 15,
+      issues: [],
+      redFlags: [],
+      data: {}
+    };
+
+    try {
+      const provider = this.validator.provider;
+      const benchmark = BENCHMARKS[provider];
+
+      if (!benchmark) {
+        result.score = 15;
+        result.issues.push('无基准数据，跳过 token 计数测试');
+        return result;
+      }
+
+      const endpoint = getDefaultEndpoint(provider);
+      const testCase = TEST_CASES.tokenCounting;
+      const payload = this.buildTestPayload(testCase.prompt);
+
+      const response = await this.client.post(endpoint, payload);
+
+      if (!response.success) {
+        result.issues.push('Token 计数测试请求失败');
+        return result;
+      }
+
+      // 提取 token 使用数据
+      const usage = extractUsage(response.data, provider);
+      result.data.usage = usage;
+
+      if (!usage.inputTokens || !usage.outputTokens) {
+        result.issues.push('无法获取 token 使用数据');
+        result.redFlags.push('缺少 token 计数信息');
+        return result;
+      }
+
+      // 估算预期 token 数
+      const expectedInputTokens = Math.ceil(testCase.prompt.length / benchmark.tokenCounting.avgCharsPerToken);
+      const tolerance = benchmark.tokenCounting.tolerance;
+
+      result.data.expected = expectedInputTokens;
+      result.data.actual = usage.inputTokens;
+      result.data.deviation = Math.abs(usage.inputTokens - expectedInputTokens) / expectedInputTokens;
+
+      // 检查偏差
+      if (result.data.deviation <= tolerance) {
+        result.score = 15; // 偏差在容忍范围内
+      } else if (result.data.deviation <= tolerance * 2) {
+        result.score = 12; // 偏差在 2 倍容忍范围内
+        result.issues.push(`Token 计数偏差 ${Math.round(result.data.deviation * 100)}%`);
+      } else if (result.data.deviation <= tolerance * 3) {
+        result.score = 8; // 偏差在 3 倍容忍范围内
+        result.issues.push(`Token 计数偏差较大 ${Math.round(result.data.deviation * 100)}%`);
+      } else {
+        result.score = 4; // 偏差超过 3 倍容忍范围
+        result.issues.push(`Token 计数严重偏差 ${Math.round(result.data.deviation * 100)}%`);
+        result.redFlags.push(RED_FLAGS.tokenCountDeviation.message);
+      }
+
+      // 检查是否虚报 token
+      if (usage.inputTokens > expectedInputTokens * (1 + tolerance * 3)) {
+        result.redFlags.push('疑似虚报 token 消耗');
+      }
+
+    } catch (error) {
+      result.issues.push(`Token 计数测试异常: ${error.message}`);
+    }
+
+    return result;
+  }
+
+  async testBillingConsistency() {
+    const result = {
+      score: 0,
+      maxScore: 10,
+      issues: [],
+      redFlags: [],
+      data: {}
+    };
+
+    try {
+      const provider = this.validator.provider;
+      const endpoint = getDefaultEndpoint(provider);
+      const payload = this.buildTestPayload(TEST_CASES.basic.prompt);
+
+      // 多次请求相同内容，检查计费一致性
+      const usages = [];
+      const testRounds = 3;
+
+      for (let i = 0; i < testRounds; i++) {
+        const response = await this.client.post(endpoint, payload);
+        if (response.success) {
+          const usage = extractUsage(response.data, provider);
+          usages.push(usage);
+        }
+        await this.sleep(1000);
+      }
+
+      if (usages.length < testRounds) {
+        result.issues.push('无法完成一致性测试');
+        return result;
+      }
+
+      result.data.usages = usages;
+
+      // 检查 input tokens 是否一致
+      const inputTokens = usages.map(u => u.inputTokens);
+      const inputTokensSet = new Set(inputTokens);
+
+      if (inputTokensSet.size === 1) {
+        result.score = 10; // 完全一致
+      } else {
+        const maxDiff = Math.max(...inputTokens) - Math.min(...inputTokens);
+        const avgTokens = inputTokens.reduce((a, b) => a + b, 0) / inputTokens.length;
+        const diffPercent = maxDiff / avgTokens;
+
+        if (diffPercent <= 0.05) {
+          result.score = 8; // 偏差 ≤5%
+        } else if (diffPercent <= 0.10) {
+          result.score = 6; // 偏差 ≤10%
+        } else {
+          result.score = 4; // 偏差 >10%
+          result.issues.push(`相同请求的 token 计数不一致，最大偏差 ${Math.round(diffPercent * 100)}%`);
+        }
+      }
+
+    } catch (error) {
+      result.issues.push(`计费一致性测试异常: ${error.message}`);
+    }
+
+    return result;
+  }
+
+  buildTestPayload(prompt) {
+    const provider = this.validator.provider;
+
+    return buildChatPayload({
+      provider,
+      model: this.validator.model,
+      prompt,
+      maxTokens: 100
+    });
+  }
+
+  sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+}
+
+module.exports = BillingTest;

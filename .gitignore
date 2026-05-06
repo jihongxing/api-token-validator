@@ -1,0 +1,17 @@
+node_modules/
+*.log
+.env
+.env.*
+.claude/
+.DS_Store
+report.json
+report.md
+report.html
+test-report*.json
+*.local.js
+*.swp
+*.swo
+.vscode/
+.idea/
+dist/
+coverage/
