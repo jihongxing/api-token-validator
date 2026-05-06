@@ -69,16 +69,20 @@ describe('reporting pipeline', () => {
           format: {
             serviceProfile: { mode: 'compatible' },
             modelEcho: {
-              requestedModel: 'gpt-4o-mini',
-              returnedModel: 'gpt-4',
-              requestedFamily: 'omni',
-              returnedFamily: 'legacy'
+              data: {
+                requestedModel: 'gpt-4o-mini',
+                returnedModel: 'gpt-4',
+                requestedFamily: 'omni',
+                returnedFamily: 'legacy'
+              }
             },
             usageTransparency: {
-              usage: {
-                prompt_tokens: 10,
-                completion_tokens: 5,
-                total_tokens: 15
+              data: {
+                usage: {
+                  prompt_tokens: 10,
+                  completion_tokens: 5,
+                  total_tokens: 15
+                }
               },
               issues: [],
               redFlags: []
@@ -107,7 +111,73 @@ describe('reporting pipeline', () => {
     expect(markdown).toContain('模型回传不一致');
     expect(markdown).toContain('usage 透明');
     expect(markdown).toContain('响应结构半兼容');
+    expect(markdown).toContain('请求 gpt-4o-mini，响应回传 gpt-4');
+    expect(markdown).toContain('prompt_tokens=10, completion_tokens=5, total_tokens=15');
     expect(html).toContain('真实性结论');
     expect(html).toContain('模型回传不一致');
+    expect(html).toContain('请求 gpt-4o-mini，响应回传 gpt-4');
+  });
+
+  test('reporter treats pseudo-compatible structure as suspicious', () => {
+    const reporter = new Reporter();
+    const report = reporter.generate({
+      config: {
+        baseUrl: 'https://gateway.example.com',
+        model: 'gpt-4o-mini',
+        provider: 'openai',
+        testTime: '2026-05-06T00:00:00.000Z'
+      },
+      dimensions: {
+        authenticity: {
+          score: 22,
+          maxScore: 30,
+          issues: [],
+          redFlags: []
+        }
+      },
+      rawData: {
+        authenticity: {
+          format: {
+            serviceProfile: { mode: 'compatible' },
+            modelEcho: {
+              data: {
+                requestedModel: 'gpt-4o-mini',
+                returnedModel: 'gpt-4o-mini'
+              }
+            },
+            usageTransparency: {
+              data: {
+                usage: {
+                  prompt_tokens: 10,
+                  completion_tokens: 5,
+                  total_tokens: 15
+                }
+              },
+              issues: [],
+              redFlags: []
+            },
+            consistency: {
+              score: 1,
+              issues: ['choices[0].message.content 结构异常'],
+              redFlags: ['响应结构疑似伪兼容：对象字段命名与官方格式不一致']
+            }
+          },
+          headers: {
+            serviceProfile: { mode: 'compatible' }
+          }
+        }
+      },
+      redFlags: [],
+      recommendations: [],
+      overallScore: 70,
+      grade: 'B'
+    });
+
+    expect(report.details.authenticity.authenticitySummary.verdict).toBe('兼容网关，但细节有糊弄痕迹');
+    expect(report.details.authenticity.authenticitySummary.severity).toBe('high');
+    expect(report.details.authenticity.authenticitySummary.findings[2]).toEqual({
+      label: '响应结构疑似伪兼容',
+      evidence: '响应结构疑似伪兼容：对象字段命名与官方格式不一致'
+    });
   });
 });

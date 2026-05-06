@@ -275,9 +275,9 @@ class AuthenticityTest {
       result.score += consistencyCheck.score + usageCheck.score + modelEchoCheck.score;
       result.issues.push(...consistencyCheck.issues, ...usageCheck.issues, ...modelEchoCheck.issues);
       result.redFlags.push(...consistencyCheck.redFlags, ...usageCheck.redFlags, ...modelEchoCheck.redFlags);
-      result.data.consistency = consistencyCheck.data;
-      result.data.usageTransparency = usageCheck.data;
-      result.data.modelEcho = modelEchoCheck.data;
+      result.data.consistency = consistencyCheck;
+      result.data.usageTransparency = usageCheck;
+      result.data.modelEcho = modelEchoCheck;
 
       if (profile.mode === 'compatible') {
         result.issues.push('检测到兼容网关：响应结构可信，但不按官方直连完全等价处理');

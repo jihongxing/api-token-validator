@@ -101,11 +101,12 @@ class Reporter {
     const usageTransparency = format.usageTransparency || {};
     const consistency = format.consistency || {};
 
-    const modelEchoLine = this.describeModelEcho(modelEcho, serviceProfile);
-    const usageLine = this.describeUsageTransparency(usageTransparency, serviceProfile);
-    const structureLine = this.describeResponseConsistency(consistency, serviceProfile);
-
-    const signals = [modelEchoLine, usageLine, structureLine];
+    const findings = [
+      this.describeModelEcho(modelEcho, serviceProfile),
+      this.describeUsageTransparency(usageTransparency, serviceProfile),
+      this.describeResponseConsistency(consistency, serviceProfile)
+    ];
+    const signals = findings.map((item) => item.label);
     const severity = this.inferAuthenticitySeverity(signals, detail, serviceProfile);
     const verdict = this.inferAuthenticityVerdict(signals, serviceProfile, severity);
 
@@ -113,48 +114,78 @@ class Reporter {
       serviceProfile,
       verdict,
       severity,
-      signals
+      signals,
+      findings
     };
   }
 
   describeModelEcho(modelEcho, serviceProfile) {
-    if (!modelEcho || !modelEcho.returnedModel) {
-      return serviceProfile?.mode === 'official'
-        ? '模型回传缺失'
-        : '模型回传未明确';
+    const data = modelEcho?.data || modelEcho || {};
+
+    if (!data.returnedModel) {
+      return {
+        label: serviceProfile?.mode === 'official' ? '模型回传缺失' : '模型回传未明确',
+        evidence: '响应中没有稳定可用的 model 标识。'
+      };
     }
 
-    if (modelEcho.returnedModel === modelEcho.requestedModel) {
-      return '模型回传一致';
+    if (data.returnedModel === data.requestedModel) {
+      return {
+        label: '模型回传一致',
+        evidence: `请求 ${data.requestedModel}，响应回传 ${data.returnedModel}。`
+      };
     }
 
-    if (modelEcho.returnedFamily && modelEcho.requestedFamily && modelEcho.returnedFamily === modelEcho.requestedFamily) {
-      return '模型回传近似一致';
+    if (data.returnedFamily && data.requestedFamily && data.returnedFamily === data.requestedFamily) {
+      return {
+        label: '模型回传近似一致',
+        evidence: `请求 ${data.requestedModel}，响应回传 ${data.returnedModel}，但仍属于 ${data.requestedFamily} 家族。`
+      };
     }
 
-    return '模型回传不一致';
+    return {
+      label: '模型回传不一致',
+      evidence: `请求 ${data.requestedModel || '未知模型'}，响应回传 ${data.returnedModel}。`
+    };
   }
 
   describeUsageTransparency(usageTransparency, serviceProfile) {
     const issues = usageTransparency?.issues || [];
     const redFlags = usageTransparency?.redFlags || [];
-    const usage = usageTransparency?.usage || {};
+    const usage = usageTransparency?.data?.usage || usageTransparency?.usage || {};
 
     if (!usage || Object.keys(usage).length === 0) {
-      return serviceProfile?.mode === 'official'
-        ? 'usage 缺失'
-        : 'usage 不透明';
+      return {
+        label: serviceProfile?.mode === 'official' ? 'usage 缺失' : 'usage 不透明',
+        evidence: '响应没有返回可验证的 usage 统计字段。'
+      };
     }
 
     if (redFlags.includes('usage 统计前后不一致') || issues.some((item) => item.includes('总数不一致'))) {
-      return 'usage 总数不闭合';
+      return {
+        label: 'usage 总数不闭合',
+        evidence: `prompt_tokens=${usage.prompt_tokens}, completion_tokens=${usage.completion_tokens}, total_tokens=${usage.total_tokens}。`
+      };
     }
 
     if (issues.some((item) => item.includes('缺少')) || redFlags.length > 0) {
-      return 'usage 透明度不足';
+      return {
+        label: 'usage 透明度不足',
+        evidence: issues[0] || 'usage 字段不完整。'
+      };
     }
 
-    return 'usage 透明';
+    if (typeof usage.total_tokens === 'number') {
+      return {
+        label: 'usage 透明',
+        evidence: `prompt_tokens=${usage.prompt_tokens}, completion_tokens=${usage.completion_tokens}, total_tokens=${usage.total_tokens}。`
+      };
+    }
+
+    return {
+      label: 'usage 透明',
+      evidence: `input_tokens=${usage.input_tokens}, output_tokens=${usage.output_tokens}。`
+    };
   }
 
   describeResponseConsistency(consistency, serviceProfile) {
@@ -163,32 +194,52 @@ class Reporter {
     const score = Number(consistency?.score || 0);
 
     if (redFlags.some((flag) => flag.includes('伪兼容'))) {
-      return '响应结构疑似伪兼容';
+      return {
+        label: '响应结构疑似伪兼容',
+        evidence: redFlags.find((flag) => flag.includes('伪兼容')) || issues[0] || '响应结构核心字段异常。'
+      };
     }
 
     if (score >= 3.5) {
-      return '响应结构完整';
+      return {
+        label: '响应结构完整',
+        evidence: '关键字段存在且主结构自洽。'
+      };
     }
 
     if (score >= 2) {
-      return serviceProfile?.mode === 'compatible'
-        ? '响应结构半兼容'
-        : '响应结构基本一致';
+      return {
+        label: serviceProfile?.mode === 'compatible' ? '响应结构半兼容' : '响应结构基本一致',
+        evidence: issues[0] || '主结构可识别，但仍有字段缺口。'
+      };
     }
 
     if (issues.some((item) => item.includes('缺少 id') || item.includes('content 结构异常'))) {
-      return '响应结构半兼容';
+      return {
+        label: '响应结构半兼容',
+        evidence: issues[0]
+      };
     }
 
-    return '响应结构不稳定';
+    return {
+      label: '响应结构不稳定',
+      evidence: issues[0] || '响应结构缺少稳定的一致性信号。'
+    };
   }
 
   inferAuthenticitySeverity(signals, detail, serviceProfile) {
+    if (signals.some((item) => item.includes('伪兼容'))) {
+      return 'high';
+    }
+
     const negativeSignals = signals.filter((item) =>
       item.includes('不一致') ||
       item.includes('不闭合') ||
       item.includes('不透明') ||
+      item.includes('未明确') ||
       item.includes('半兼容') ||
+      item.includes('伪兼容') ||
+      item.includes('不稳定') ||
       item.includes('异常') ||
       item.includes('缺失')
     ).length;
@@ -218,7 +269,14 @@ class Reporter {
     }
 
     const summary = signals.join('，');
-    if (summary.includes('不一致') || summary.includes('不闭合') || summary.includes('半兼容')) {
+    if (
+      summary.includes('不一致') ||
+      summary.includes('不闭合') ||
+      summary.includes('半兼容') ||
+      summary.includes('伪兼容') ||
+      summary.includes('不稳定') ||
+      summary.includes('未明确')
+    ) {
       return '兼容网关，但细节有糊弄痕迹';
     }
 
@@ -257,8 +315,8 @@ class Reporter {
 
       if (name === 'authenticity' && detail.authenticitySummary) {
         console.log(`     结论: ${detail.authenticitySummary.verdict}`);
-        detail.authenticitySummary.signals.forEach((signal) => {
-          console.log(`     • ${signal}`);
+        detail.authenticitySummary.findings.forEach((finding) => {
+          console.log(`     • ${finding.label}: ${finding.evidence}`);
         });
       }
     }
@@ -308,8 +366,8 @@ class Reporter {
       const summary = report.details.authenticity.authenticitySummary;
       md += '\n## 真实性结论\n\n';
       md += `- **结论**: ${summary.verdict}\n`;
-      summary.signals.forEach((signal) => {
-        md += `- ${signal}\n`;
+      summary.findings.forEach((finding) => {
+        md += `- **${finding.label}**: ${finding.evidence}\n`;
       });
       md += '\n';
     }
@@ -367,7 +425,7 @@ class Reporter {
       <section>
         <h2>真实性结论</h2>
         <p><strong>结论:</strong> ${this.escapeHtml(report.details.authenticity.authenticitySummary.verdict)}</p>
-        <ul>${report.details.authenticity.authenticitySummary.signals.map((signal) => `<li>${this.escapeHtml(signal)}</li>`).join('')}</ul>
+        <ul>${report.details.authenticity.authenticitySummary.findings.map((finding) => `<li><strong>${this.escapeHtml(finding.label)}:</strong> ${this.escapeHtml(finding.evidence)}</li>`).join('')}</ul>
       </section>
     ` : '';
 
