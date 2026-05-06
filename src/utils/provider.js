@@ -1,7 +1,15 @@
-const { BENCHMARKS } = require('./benchmark');
+const { PROVIDER_BENCHMARKS } = require('./benchmark');
+
+function normalizeModelId(model = '') {
+  return String(model)
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '-')
+    .replace(/_+/g, '-');
+}
 
 function detectProvider(model = '') {
-  const normalized = String(model).toLowerCase();
+  const normalized = normalizeModelId(model);
   if (normalized.includes('claude')) return 'anthropic';
   if (
     normalized.includes('gpt') ||
@@ -82,25 +90,81 @@ function extractUsage(data, provider) {
 }
 
 function resolveModelBenchmark(provider, model) {
-  const providerBenchmarks = BENCHMARKS[provider]?.models || {};
-  if (providerBenchmarks[model]) {
-    return providerBenchmarks[model];
+  const normalized = normalizeModelId(model);
+  const providerRules = PROVIDER_BENCHMARKS[provider];
+
+  if (!providerRules) {
+    return {
+      benchmark: null,
+      family: 'unknown',
+      matchType: 'unknown',
+      confidence: 0,
+      matchedModel: normalized,
+      notes: ['未知 provider']
+    };
   }
 
-  const normalized = String(model).toLowerCase();
-  const candidates = Object.entries(providerBenchmarks);
-
-  const exactPrefixMatch = candidates.find(([candidate]) => normalized.startsWith(candidate.toLowerCase()));
-  if (exactPrefixMatch) {
-    return exactPrefixMatch[1];
+  for (const [family, definition] of Object.entries(providerRules.families)) {
+    if (definition.aliases.includes(normalized)) {
+      return {
+        benchmark: definition.benchmark,
+        family,
+        matchType: 'alias',
+        confidence: 1,
+        matchedModel: normalized,
+        notes: []
+      };
+    }
   }
 
-  const familyMatch = candidates.find(([candidate]) => {
-    const parts = candidate.toLowerCase().split('-');
-    return parts.length >= 2 && normalized.includes(parts.slice(0, 2).join('-'));
-  });
+  if (provider === 'anthropic') {
+    if (normalized.includes('opus')) {
+      return createFamilyMatch(providerRules, 'opus', 'family', normalized);
+    }
+    if (normalized.includes('sonnet')) {
+      return createFamilyMatch(providerRules, 'sonnet', 'family', normalized);
+    }
+    if (normalized.includes('haiku')) {
+      return createFamilyMatch(providerRules, 'haiku', 'family', normalized);
+    }
+  }
 
-  return familyMatch ? familyMatch[1] : null;
+  if (provider === 'openai') {
+    if (/^gpt-5|^o[34]/.test(normalized)) {
+      return createFamilyMatch(providerRules, 'gpt5', 'family', normalized, 0.9);
+    }
+    if (/^gpt-4o|^gpt-4\.1/.test(normalized)) {
+      return createFamilyMatch(providerRules, 'omni', 'family', normalized, 0.9);
+    }
+    if (/^gpt-4/.test(normalized)) {
+      return createFamilyMatch(providerRules, 'legacy', 'family', normalized, 0.85);
+    }
+    if (/^o1/.test(normalized)) {
+      return createFamilyMatch(providerRules, 'reasoning', 'family', normalized, 0.9);
+    }
+  }
+
+  const fallbackFamily = providerRules.familyOrder?.[0];
+  return createFamilyMatch(
+    providerRules,
+    fallbackFamily,
+    'provider-default',
+    normalized,
+    0.6,
+    ['未命中别名，使用 provider 默认家族基准']
+  );
+}
+
+function createFamilyMatch(providerRules, family, matchType, matchedModel, confidence = 0.8, notes = []) {
+  const definition = providerRules.families[family];
+  return {
+    benchmark: definition?.benchmark || null,
+    family,
+    matchType,
+    confidence,
+    matchedModel,
+    notes
+  };
 }
 
 module.exports = {
@@ -109,5 +173,6 @@ module.exports = {
   extractResponseText,
   extractUsage,
   getDefaultEndpoint,
+  normalizeModelId,
   resolveModelBenchmark
 };

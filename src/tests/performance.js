@@ -64,12 +64,17 @@ class PerformanceTest {
     try {
       const provider = this.validator.provider;
       const model = this.validator.model;
-      const benchmark = resolveModelBenchmark(provider, model);
+      const resolution = resolveModelBenchmark(provider, model);
+      const benchmark = resolution.benchmark;
 
       if (!benchmark) {
         result.score = 10;
         result.issues.push('无基准数据，跳过延迟测试');
         return result;
+      }
+
+      if (resolution.confidence < 0.8) {
+        result.issues.push(`使用宽松基准映射: ${resolution.family} (${resolution.matchType})`);
       }
 
       const endpoint = getDefaultEndpoint(provider);
@@ -104,7 +109,12 @@ class PerformanceTest {
         p50,
         p95,
         avg,
-        benchmark: benchmark.avgLatency
+        benchmark: benchmark.avgLatency,
+        mapping: {
+          family: resolution.family,
+          matchType: resolution.matchType,
+          confidence: resolution.confidence
+        }
       };
 
       // 检查异常快的响应

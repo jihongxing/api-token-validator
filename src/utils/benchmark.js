@@ -2,52 +2,8 @@
  * 基准数据 - 官方 API 的标准行为
  */
 
-const BENCHMARKS = {
+const PROVIDER_BENCHMARKS = {
   anthropic: {
-    models: {
-      'claude-opus-4-7': {
-        maxTokens: 200000,
-        contextWindow: 200000,
-        features: ['thinking', 'vision', 'tools', 'streaming', 'caching'],
-        avgLatency: {
-          p50: 1500,  // ms
-          p95: 3000,
-          p99: 5000
-        },
-        rateLimit: {
-          requestsPerMinute: 50,
-          tokensPerMinute: 40000
-        }
-      },
-      'claude-sonnet-4-6': {
-        maxTokens: 200000,
-        contextWindow: 200000,
-        features: ['vision', 'tools', 'streaming', 'caching'],
-        avgLatency: {
-          p50: 800,
-          p95: 1500,
-          p99: 2500
-        },
-        rateLimit: {
-          requestsPerMinute: 50,
-          tokensPerMinute: 80000
-        }
-      },
-      'claude-haiku-4-5': {
-        maxTokens: 200000,
-        contextWindow: 200000,
-        features: ['vision', 'tools', 'streaming'],
-        avgLatency: {
-          p50: 400,
-          p95: 800,
-          p99: 1200
-        },
-        rateLimit: {
-          requestsPerMinute: 50,
-          tokensPerMinute: 100000
-        }
-      }
-    },
     responseHeaders: {
       required: [
         'x-request-id',
@@ -68,40 +24,85 @@ const BENCHMARKS = {
     },
     endpoints: {
       messages: '/v1/messages'
+    },
+    familyOrder: ['sonnet', 'opus', 'haiku'],
+    families: {
+      opus: {
+        benchmark: {
+          maxTokens: 200000,
+          contextWindow: 200000,
+          features: ['thinking', 'vision', 'tools', 'streaming', 'caching'],
+          avgLatency: {
+            p50: 1500,
+            p95: 3000,
+            p99: 5000
+          },
+          rateLimit: {
+            requestsPerMinute: 50,
+            tokensPerMinute: 40000
+          }
+        },
+        aliases: [
+          'claude-opus-4-7',
+          'claude-opus-4-6',
+          'claude-opus-4-5',
+          'claude-opus-4',
+          'claude-opus',
+          'claude-4-opus',
+          'claude-3-opus'
+        ]
+      },
+      sonnet: {
+        benchmark: {
+          maxTokens: 200000,
+          contextWindow: 200000,
+          features: ['vision', 'tools', 'streaming', 'caching'],
+          avgLatency: {
+            p50: 800,
+            p95: 1500,
+            p99: 2500
+          },
+          rateLimit: {
+            requestsPerMinute: 50,
+            tokensPerMinute: 80000
+          }
+        },
+        aliases: [
+          'claude-sonnet-4-6',
+          'claude-sonnet-4-5',
+          'claude-sonnet-4',
+          'claude-sonnet',
+          'claude-3.7-sonnet',
+          'claude-3.5-sonnet',
+          'claude-3-7-sonnet',
+          'claude-3-5-sonnet'
+        ]
+      },
+      haiku: {
+        benchmark: {
+          maxTokens: 200000,
+          contextWindow: 200000,
+          features: ['vision', 'tools', 'streaming'],
+          avgLatency: {
+            p50: 400,
+            p95: 800,
+            p99: 1200
+          },
+          rateLimit: {
+            requestsPerMinute: 50,
+            tokensPerMinute: 100000
+          }
+        },
+        aliases: [
+          'claude-haiku-4-5',
+          'claude-haiku',
+          'claude-3.5-haiku',
+          'claude-3-5-haiku'
+        ]
+      }
     }
   },
-
   openai: {
-    models: {
-      'gpt-4': {
-        maxTokens: 8192,
-        contextWindow: 8192,
-        features: ['tools', 'streaming'],
-        avgLatency: {
-          p50: 2000,
-          p95: 4000,
-          p99: 6000
-        },
-        rateLimit: {
-          requestsPerMinute: 200,
-          tokensPerMinute: 40000
-        }
-      },
-      'gpt-4-turbo': {
-        maxTokens: 4096,
-        contextWindow: 128000,
-        features: ['vision', 'tools', 'streaming', 'json_mode'],
-        avgLatency: {
-          p50: 1500,
-          p95: 3000,
-          p99: 5000
-        },
-        rateLimit: {
-          requestsPerMinute: 500,
-          tokensPerMinute: 150000
-        }
-      }
-    },
     responseHeaders: {
       required: [
         'x-request-id',
@@ -118,6 +119,104 @@ const BENCHMARKS = {
     },
     endpoints: {
       chat: '/v1/chat/completions'
+    },
+    familyOrder: ['legacy', 'omni', 'gpt5', 'reasoning'],
+    families: {
+      gpt5: {
+        benchmark: {
+          maxTokens: 128000,
+          contextWindow: 128000,
+          features: ['reasoning', 'tools', 'streaming', 'structured_outputs'],
+          avgLatency: {
+            p50: 1800,
+            p95: 3500,
+            p99: 6000
+          },
+          rateLimit: {
+            requestsPerMinute: 500,
+            tokensPerMinute: 150000
+          }
+        },
+        aliases: [
+          'gpt-5',
+          'gpt-5.4',
+          'gpt-5.4-mini',
+          'gpt-5-mini',
+          'o3',
+          'o3-mini',
+          'o4',
+          'o4-mini'
+        ]
+      },
+      omni: {
+        benchmark: {
+          maxTokens: 128000,
+          contextWindow: 128000,
+          features: ['vision', 'tools', 'streaming', 'json_mode', 'structured_outputs'],
+          avgLatency: {
+            p50: 1500,
+            p95: 3000,
+            p99: 5000
+          },
+          rateLimit: {
+            requestsPerMinute: 500,
+            tokensPerMinute: 150000
+          }
+        },
+        aliases: [
+          'gpt-4o',
+          'gpt-4o-2024-08-06',
+          'gpt-4o-2024-11-20',
+          'gpt-4o-mini',
+          'gpt-4.1',
+          'gpt-4.1-preview',
+          'gpt-4.1-mini',
+          'gpt-4.1-nano'
+        ]
+      },
+      legacy: {
+        benchmark: {
+          maxTokens: 8192,
+          contextWindow: 8192,
+          features: ['tools', 'streaming'],
+          avgLatency: {
+            p50: 2000,
+            p95: 4000,
+            p99: 6000
+          },
+          rateLimit: {
+            requestsPerMinute: 200,
+            tokensPerMinute: 40000
+          }
+        },
+        aliases: [
+          'gpt-4',
+          'gpt-4-turbo',
+          'gpt-4.0',
+          'gpt-4-turbo-preview'
+        ]
+      },
+      reasoning: {
+        benchmark: {
+          maxTokens: 128000,
+          contextWindow: 128000,
+          features: ['reasoning', 'tools', 'streaming'],
+          avgLatency: {
+            p50: 2200,
+            p95: 4500,
+            p99: 7000
+          },
+          rateLimit: {
+            requestsPerMinute: 300,
+            tokensPerMinute: 100000
+          }
+        },
+        aliases: [
+          'o1',
+          'o1-mini',
+          'o1-preview'
+        ]
+      }
     }
   }
 };
@@ -178,7 +277,8 @@ const RED_FLAGS = {
 };
 
 module.exports = {
-  BENCHMARKS,
+  BENCHMARKS: PROVIDER_BENCHMARKS,
+  PROVIDER_BENCHMARKS,
   TEST_CASES,
   RED_FLAGS
 };

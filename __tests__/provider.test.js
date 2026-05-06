@@ -15,9 +15,20 @@ describe('provider utils', () => {
   });
 
   test('resolveModelBenchmark falls back by family', () => {
-    const benchmark = resolveModelBenchmark('anthropic', 'claude-opus-4-6');
-    expect(benchmark).toBeTruthy();
-    expect(benchmark.contextWindow).toBeGreaterThan(0);
+    const resolution = resolveModelBenchmark('anthropic', 'claude-opus-4-6');
+    expect(resolution.family).toBe('opus');
+    expect(resolution.confidence).toBe(1);
+    expect(resolution.benchmark.contextWindow).toBeGreaterThan(0);
+  });
+
+  test('resolveModelBenchmark maps common aliases', () => {
+    const openaiResolution = resolveModelBenchmark('openai', 'gpt-4o-mini');
+    expect(openaiResolution.family).toBe('omni');
+    expect(openaiResolution.benchmark.features).toContain('vision');
+
+    const reasoningResolution = resolveModelBenchmark('openai', 'o3-mini');
+    expect(reasoningResolution.family).toBe('gpt5');
+    expect(reasoningResolution.confidence).toBe(1);
   });
 
   test('buildChatPayload maps tools for openai compatible APIs', () => {

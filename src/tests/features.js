@@ -33,12 +33,17 @@ class FeaturesTest {
     try {
       const provider = this.validator.provider;
       const model = this.validator.model;
-      const benchmark = resolveModelBenchmark(provider, model);
+      const resolution = resolveModelBenchmark(provider, model);
+      const benchmark = resolution.benchmark;
 
       if (!benchmark) {
         results.score = 15;
         results.issues.push('无基准数据，跳过功能测试');
         return results;
+      }
+
+      if (resolution.confidence < 0.8) {
+        results.issues.push(`使用宽松基准映射: ${resolution.family} (${resolution.matchType})`);
       }
 
       const features = benchmark.features || [];
@@ -63,6 +68,11 @@ class FeaturesTest {
       }
 
       results.rawData.features = featureTests;
+      results.rawData.mapping = {
+        family: resolution.family,
+        matchType: resolution.matchType,
+        confidence: resolution.confidence
+      };
 
       // 计算总分
       const totalFeatures = featureTests.length;
