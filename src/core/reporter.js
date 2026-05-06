@@ -74,6 +74,10 @@ class Reporter {
       if (name === 'billing') {
         details[name].billingSummary = this.buildBillingSummary(results.rawData?.billing, details[name]);
       }
+
+      if (name === 'performance') {
+        details[name].performanceSummary = this.buildPerformanceSummary(results.rawData?.performance, details[name]);
+      }
     }
 
     return details;
@@ -123,6 +127,26 @@ class Reporter {
 
     return {
       serviceProfile,
+      verdict,
+      severity,
+      signals,
+      findings
+    };
+  }
+
+  buildPerformanceSummary(rawData, detail) {
+    const latency = rawData?.latency || {};
+    const stability = rawData?.stability || {};
+
+    const findings = [
+      this.describeLatency(latency),
+      this.describeStability(stability)
+    ];
+    const signals = findings.map((item) => item.label);
+    const severity = this.inferPerformanceSeverity(signals, detail);
+    const verdict = this.inferPerformanceVerdict(signals, severity);
+
+    return {
       verdict,
       severity,
       signals,
@@ -472,6 +496,144 @@ class Reporter {
     return '计费证据不足，结论需谨慎';
   }
 
+  describeLatency(latency) {
+    const data = latency?.data || latency || {};
+    const issues = latency?.issues || [];
+    const redFlags = latency?.redFlags || [];
+    const p50 = Number(data.p50 || 0);
+    const p95 = Number(data.p95 || 0);
+    const avg = Number(data.avg || 0);
+    const expectedP50 = Number(data.benchmark?.p50 || 0);
+
+    if (!p50) {
+      return {
+        label: '延迟数据缺失',
+        evidence: '本轮测试没有拿到可用的延迟统计。'
+      };
+    }
+
+    if (redFlags.length > 0 || issues.some((item) => item.includes('异常快'))) {
+      return {
+        label: '延迟异常偏快',
+        evidence: this.formatLatencyEvidence(p50, p95, avg, expectedP50)
+      };
+    }
+
+    if (issues.some((item) => item.includes('偏差过大'))) {
+      return {
+        label: '延迟明显偏离基准',
+        evidence: this.formatLatencyEvidence(p50, p95, avg, expectedP50)
+      };
+    }
+
+    if (issues.some((item) => item.includes('延迟较高'))) {
+      return {
+        label: '延迟偏高',
+        evidence: this.formatLatencyEvidence(p50, p95, avg, expectedP50)
+      };
+    }
+
+    if (issues.some((item) => item.includes('宽松基准映射'))) {
+      const mapping = data.mapping;
+      return {
+        label: '延迟基本达标',
+        evidence: `${this.formatLatencyEvidence(p50, p95, avg, expectedP50)} 当前基准映射为 ${mapping?.family || 'unknown'} (${mapping?.matchType || 'unknown'})。`
+      };
+    }
+
+    return {
+      label: '延迟基本达标',
+      evidence: this.formatLatencyEvidence(p50, p95, avg, expectedP50)
+    };
+  }
+
+  describeStability(stability) {
+    const data = stability?.data || stability || {};
+    const issues = stability?.issues || [];
+    const total = Number(data.total || 0);
+    const success = Number(data.success || 0);
+    const fail = Number(data.fail || 0);
+    const successRate = typeof data.successRate === 'number'
+      ? data.successRate
+      : total > 0 ? (success / total) * 100 : 0;
+    const evidence = `${success}/${total} 请求成功，${fail}/${total} 请求失败，成功率 ${Math.round(successRate)}%。`;
+
+    if (!total) {
+      return {
+        label: '稳定性数据缺失',
+        evidence: '本轮测试没有形成可核对的稳定性样本。'
+      };
+    }
+
+    if (issues.some((item) => item.includes('无法完成一致性测试'))) {
+      return {
+        label: '稳定性样本不足',
+        evidence: issues[0]
+      };
+    }
+
+    if (successRate < 90) {
+      return {
+        label: '稳定性较差',
+        evidence
+      };
+    }
+
+    if (fail > 0) {
+      return {
+        label: '稳定性轻微波动',
+        evidence
+      };
+    }
+
+    return {
+      label: '稳定性稳定',
+      evidence
+    };
+  }
+
+  inferPerformanceSeverity(signals, detail) {
+    if (signals.some((item) => item.includes('异常偏快') || item.includes('较差'))) {
+      return 'high';
+    }
+
+    const negativeSignals = signals.filter((item) =>
+      item.includes('偏离') ||
+      item.includes('偏高') ||
+      item.includes('波动') ||
+      item.includes('缺失') ||
+      item.includes('不足')
+    ).length;
+
+    if (negativeSignals >= 2) {
+      return 'high';
+    }
+
+    if (negativeSignals === 1) {
+      return 'medium';
+    }
+
+    return detail?.passed ? 'low' : 'medium';
+  }
+
+  inferPerformanceVerdict(signals, severity) {
+    const summary = signals.join('，');
+
+    if (summary.includes('异常偏快')) {
+      return '性能特征异常，疑似存在缓存或非真实推理路径';
+    }
+
+    if (severity === 'high') {
+      return '性能表现异常，建议复核';
+    }
+
+    if (severity === 'medium') {
+      return '性能基本可用，但存在波动';
+    }
+
+    return '性能表现基本稳定';
+  }
+
   formatTokenCountingEvidence(expected, actual, deviation, tolerance) {
     const parts = [`预估 input_tokens=${expected}`, `实报 input_tokens=${actual}`];
 
@@ -481,6 +643,16 @@ class Reporter {
 
     if (typeof tolerance === 'number') {
       parts.push(`容忍阈值 ${Math.round(tolerance * 100)}%`);
+    }
+
+    return `${parts.join('，')}。`;
+  }
+
+  formatLatencyEvidence(p50, p95, avg, expectedP50) {
+    const parts = [`P50=${p50}ms`, `P95=${p95}ms`, `平均=${Math.round(avg)}ms`];
+
+    if (expectedP50) {
+      parts.push(`基准 P50=${expectedP50}ms`);
     }
 
     return `${parts.join('，')}。`;
@@ -522,6 +694,13 @@ class Reporter {
       if (name === 'billing' && detail.billingSummary) {
         console.log(`     结论: ${detail.billingSummary.verdict}`);
         detail.billingSummary.findings.forEach((finding) => {
+          console.log(`     • ${finding.label}: ${finding.evidence}`);
+        });
+      }
+
+      if (name === 'performance' && detail.performanceSummary) {
+        console.log(`     结论: ${detail.performanceSummary.verdict}`);
+        detail.performanceSummary.findings.forEach((finding) => {
           console.log(`     • ${finding.label}: ${finding.evidence}`);
         });
       }
@@ -581,6 +760,16 @@ class Reporter {
     if (report.details.billing?.billingSummary) {
       const summary = report.details.billing.billingSummary;
       md += '## 计费结论\n\n';
+      md += `- **结论**: ${summary.verdict}\n`;
+      summary.findings.forEach((finding) => {
+        md += `- **${finding.label}**: ${finding.evidence}\n`;
+      });
+      md += '\n';
+    }
+
+    if (report.details.performance?.performanceSummary) {
+      const summary = report.details.performance.performanceSummary;
+      md += '## 性能结论\n\n';
       md += `- **结论**: ${summary.verdict}\n`;
       summary.findings.forEach((finding) => {
         md += `- **${finding.label}**: ${finding.evidence}\n`;
@@ -653,6 +842,14 @@ class Reporter {
       </section>
     ` : '';
 
+    const performanceBlock = report.details.performance?.performanceSummary ? `
+      <section>
+        <h2>性能结论</h2>
+        <p><strong>结论:</strong> ${this.escapeHtml(report.details.performance.performanceSummary.verdict)}</p>
+        <ul>${report.details.performance.performanceSummary.findings.map((finding) => `<li><strong>${this.escapeHtml(finding.label)}:</strong> ${this.escapeHtml(finding.evidence)}</li>`).join('')}</ul>
+      </section>
+    ` : '';
+
     return `<!doctype html>
 <html lang="zh-CN">
   <head>
@@ -686,6 +883,7 @@ class Reporter {
     </table>
     ${authenticityBlock}
     ${billingBlock}
+    ${performanceBlock}
     <h2>建议</h2>
     <ul>${report.summary.recommendations.map((item) => `<li>${item}</li>`).join('')}</ul>
     ${issueBlocks ? `<h2>问题详情</h2>${issueBlocks}` : ''}

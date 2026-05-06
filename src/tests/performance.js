@@ -36,14 +36,14 @@ class PerformanceTest {
       results.score += latencyTest.score;
       results.issues.push(...latencyTest.issues);
       results.redFlags.push(...latencyTest.redFlags);
-      results.rawData.latency = latencyTest.data;
+      results.rawData.latency = latencyTest;
 
       // 2. 稳定性测试 (10分)
       const stabilityTest = await this.testStability();
       results.score += stabilityTest.score;
       results.issues.push(...stabilityTest.issues);
       results.redFlags.push(...stabilityTest.redFlags);
-      results.rawData.stability = stabilityTest.data;
+      results.rawData.stability = stabilityTest;
 
     } catch (error) {
       results.issues.push(`性能测试失败: ${error.message}`);

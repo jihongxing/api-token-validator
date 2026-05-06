@@ -250,4 +250,80 @@ describe('reporting pipeline', () => {
     expect(html).toContain('计费结论');
     expect(html).toContain('多次计费不一致');
   });
+
+  test('reporter surfaces performance verdicts with evidence', () => {
+    const reporter = new Reporter();
+    const report = reporter.generate({
+      config: {
+        baseUrl: 'https://gateway.example.com',
+        model: 'gpt-4o-mini',
+        provider: 'openai',
+        testTime: '2026-05-06T00:00:00.000Z'
+      },
+      dimensions: {
+        performance: {
+          score: 8,
+          maxScore: 20,
+          issues: ['P50 延迟 120ms 异常快', '3/10 请求失败 (成功率: 70%)'],
+          redFlags: ['响应速度异常快，可能不是实际 LLM 推理']
+        }
+      },
+      rawData: {
+        performance: {
+          latency: {
+            data: {
+              latencies: [110, 120, 121, 130, 140],
+              p50: 120,
+              p95: 140,
+              avg: 124.2,
+              benchmark: {
+                p50: 900
+              },
+              mapping: {
+                family: 'omni',
+                matchType: 'family',
+                confidence: 0.9
+              }
+            },
+            issues: ['P50 延迟 120ms 异常快'],
+            redFlags: ['响应速度异常快，可能不是实际 LLM 推理']
+          },
+          stability: {
+            data: {
+              total: 10,
+              success: 7,
+              fail: 3,
+              successRate: 70,
+              errors: ['timeout', 'timeout', '502']
+            },
+            issues: ['3/10 请求失败 (成功率: 70%)'],
+            redFlags: ['稳定性较差，频繁出现请求失败']
+          }
+        }
+      },
+      redFlags: [],
+      recommendations: [],
+      overallScore: 48,
+      grade: 'D'
+    });
+
+    const markdown = reporter.toMarkdown(report);
+    const html = reporter.toHTML(report);
+
+    expect(report.details.performance.performanceSummary.verdict).toBe('性能特征异常，疑似存在缓存或非真实推理路径');
+    expect(report.details.performance.performanceSummary.severity).toBe('high');
+    expect(report.details.performance.performanceSummary.findings[0]).toEqual({
+      label: '延迟异常偏快',
+      evidence: 'P50=120ms，P95=140ms，平均=124ms，基准 P50=900ms。'
+    });
+    expect(report.details.performance.performanceSummary.findings[1]).toEqual({
+      label: '稳定性较差',
+      evidence: '7/10 请求成功，3/10 请求失败，成功率 70%。'
+    });
+    expect(markdown).toContain('## 性能结论');
+    expect(markdown).toContain('延迟异常偏快');
+    expect(markdown).toContain('性能特征异常，疑似存在缓存或非真实推理路径');
+    expect(html).toContain('性能结论');
+    expect(html).toContain('稳定性较差');
+  });
 });
