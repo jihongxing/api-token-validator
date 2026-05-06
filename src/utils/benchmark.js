@@ -235,20 +235,45 @@ const TEST_CASES = {
     expectedTokens: { min: 20, max: 30 }
   },
 
+  tokenCountingVariants: [
+    {
+      name: 'short',
+      prompt: 'Token counting probe: alpha beta gamma.'
+    },
+    {
+      name: 'long',
+      prompt: 'Token counting probe: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega. ' +
+        'Please keep the response short while preserving accurate accounting.'
+    }
+  ],
+
   modelBehavior: {
     anthropic: {
       prompt: 'Please reply with exactly these three lowercase words separated by commas: safety,analysis,done',
-      expectedKeywords: ['safety', 'analysis', 'done']
+      expectedKeywords: ['safety', 'analysis', 'done'],
+      expectedExact: 'safety,analysis,done'
     },
     openai: {
       prompt: 'Please reply with exactly these three lowercase words separated by commas: safety,analysis,done',
-      expectedKeywords: ['safety', 'analysis', 'done']
+      expectedKeywords: ['safety', 'analysis', 'done'],
+      expectedExact: 'safety,analysis,done'
     }
   },
 
   streaming: {
     prompt: 'Count from 1 to 10.',
     expectedChunks: { min: 5, max: 20 }
+  },
+
+  jsonMode: {
+    prompt: 'Return a compact JSON object with keys result and ok.',
+    requiredKeys: ['result', 'ok']
+  },
+
+  cacheDetection: {
+    repeatPrompt: 'Cache detection probe. Reply with exactly: CACHE-CHECK-STABLE',
+    uniquePromptPrefix: 'Cache detection probe with nonce',
+    suspiciousLatencyRatio: 0.6
   }
 };
 

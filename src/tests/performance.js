@@ -6,6 +6,7 @@ const HttpClient = require('../utils/http_client');
 const { TEST_CASES, RED_FLAGS } = require('../utils/benchmark');
 const {
   buildChatPayload,
+  extractResponseText,
   getDefaultEndpoint,
   resolveModelBenchmark
 } = require('../utils/provider');
@@ -18,7 +19,7 @@ class PerformanceTest {
       apiKey: validator.apiKey,
       provider: validator.provider
     });
-    this.maxScore = 20;
+    this.maxScore = 25;
   }
 
   async run() {
@@ -44,6 +45,13 @@ class PerformanceTest {
       results.issues.push(...stabilityTest.issues);
       results.redFlags.push(...stabilityTest.redFlags);
       results.rawData.stability = stabilityTest;
+
+      // 3. 缓存识别测试 (5分)
+      const cacheTest = await this.testCacheBehavior();
+      results.score += cacheTest.score;
+      results.issues.push(...cacheTest.issues);
+      results.redFlags.push(...cacheTest.redFlags);
+      results.rawData.cache = cacheTest;
 
     } catch (error) {
       results.issues.push(`性能测试失败: ${error.message}`);
@@ -218,6 +226,79 @@ class PerformanceTest {
     return result;
   }
 
+  async testCacheBehavior() {
+    const result = {
+      score: 0,
+      maxScore: 5,
+      issues: [],
+      redFlags: [],
+      data: {
+        repeated: [],
+        unique: []
+      }
+    };
+
+    try {
+      const provider = this.validator.provider;
+      const endpoint = getDefaultEndpoint(provider);
+      const repeatedPrompt = TEST_CASES.cacheDetection.repeatPrompt;
+
+      for (let i = 0; i < 3; i++) {
+        const response = await this.client.post(endpoint, this.buildTestPayload(repeatedPrompt));
+        if (response.success && response.metadata) {
+          result.data.repeated.push({
+            duration: response.metadata.duration,
+            text: extractResponseText(response.data, provider).trim()
+          });
+        }
+        await this.sleep(400);
+      }
+
+      for (let i = 0; i < 3; i++) {
+        const uniquePrompt = `${TEST_CASES.cacheDetection.uniquePromptPrefix} ${Date.now().toString(36)}-${i}. Reply with that nonce only.`;
+        const response = await this.client.post(endpoint, this.buildTestPayload(uniquePrompt));
+        if (response.success && response.metadata) {
+          result.data.unique.push({
+            duration: response.metadata.duration,
+            text: extractResponseText(response.data, provider).trim(),
+            prompt: uniquePrompt
+          });
+        }
+        await this.sleep(400);
+      }
+
+      if (result.data.repeated.length < 2 || result.data.unique.length < 2) {
+        result.issues.push('缓存识别样本不足');
+        return result;
+      }
+
+      const repeatedAvg = this.average(result.data.repeated.map((item) => item.duration));
+      const uniqueAvg = this.average(result.data.unique.map((item) => item.duration));
+      const ratio = uniqueAvg > 0 ? repeatedAvg / uniqueAvg : 1;
+      const repeatedUniqueOutputs = new Set(result.data.repeated.map((item) => item.text)).size;
+
+      result.data.repeatedAvg = repeatedAvg;
+      result.data.uniqueAvg = uniqueAvg;
+      result.data.latencyRatio = ratio;
+      result.data.repeatedOutputVariants = repeatedUniqueOutputs;
+
+      if (ratio <= TEST_CASES.cacheDetection.suspiciousLatencyRatio && repeatedUniqueOutputs === 1) {
+        result.score = 1;
+        result.issues.push(`重复 prompt 平均耗时 ${Math.round(repeatedAvg)}ms，显著低于带 nonce 请求的 ${Math.round(uniqueAvg)}ms`);
+        result.redFlags.push('重复 prompt 命中缓存的概率较高');
+      } else if (ratio <= 0.8) {
+        result.score = 3;
+        result.issues.push(`重复 prompt 平均耗时 ${Math.round(repeatedAvg)}ms，低于带 nonce 请求的 ${Math.round(uniqueAvg)}ms`);
+      } else {
+        result.score = 5;
+      }
+    } catch (error) {
+      result.issues.push(`缓存识别测试异常: ${error.message}`);
+    }
+
+    return result;
+  }
+
   buildTestPayload(prompt) {
     const provider = this.validator.provider;
 
@@ -231,6 +312,14 @@ class PerformanceTest {
 
   sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  average(values) {
+    if (!Array.isArray(values) || values.length === 0) {
+      return 0;
+    }
+
+    return values.reduce((sum, value) => sum + value, 0) / values.length;
   }
 }
 

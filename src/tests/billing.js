@@ -104,7 +104,7 @@ class BillingTest {
       }
 
       // 估算预期 token 数
-      const expectedInputTokens = Math.ceil(testCase.prompt.length / benchmark.tokenCounting.avgCharsPerToken);
+      const expectedInputTokens = this.estimateExpectedInputTokens(testCase.prompt, benchmark);
       const tolerance = getBillingTolerance(benchmark.tokenCounting.tolerance, profile.mode);
 
       result.data.expected = expectedInputTokens;
@@ -114,15 +114,15 @@ class BillingTest {
 
       // 检查偏差
       if (result.data.deviation <= tolerance) {
-        result.score = 15; // 偏差在容忍范围内
+        result.score = 10;
       } else if (result.data.deviation <= tolerance * 2) {
-        result.score = 12; // 偏差在 2 倍容忍范围内
+        result.score = 8;
         result.issues.push(`Token 计数偏差 ${Math.round(result.data.deviation * 100)}%`);
       } else if (result.data.deviation <= tolerance * 3) {
-        result.score = 8; // 偏差在 3 倍容忍范围内
+        result.score = 5;
         result.issues.push(`Token 计数偏差较大 ${Math.round(result.data.deviation * 100)}%`);
       } else {
-        result.score = 4; // 偏差超过 3 倍容忍范围
+        result.score = 2;
         result.issues.push(`Token 计数严重偏差 ${Math.round(result.data.deviation * 100)}%`);
         result.redFlags.push(RED_FLAGS.tokenCountDeviation.message);
       }
@@ -135,6 +135,12 @@ class BillingTest {
       if (profile.mode === 'compatible' && result.data.deviation > benchmark.tokenCounting.tolerance) {
         result.issues.push('兼容网关已使用宽松 token 容忍度');
       }
+
+      const scalingCheck = await this.testTokenScaling(endpoint, benchmark, tolerance, profile.mode);
+      result.score += scalingCheck.score;
+      result.issues.push(...scalingCheck.issues);
+      result.redFlags.push(...scalingCheck.redFlags);
+      result.data.scaling = scalingCheck.data;
 
     } catch (error) {
       result.issues.push(`Token 计数测试异常: ${error.message}`);
@@ -221,6 +227,72 @@ class BillingTest {
     return result;
   }
 
+  async testTokenScaling(endpoint, benchmark, tolerance, mode) {
+    const result = {
+      score: 0,
+      issues: [],
+      redFlags: [],
+      data: {
+        samples: []
+      }
+    };
+
+    try {
+      const provider = this.validator.provider;
+
+      for (const variant of TEST_CASES.tokenCountingVariants || []) {
+        const response = await this.client.post(endpoint, this.buildTestPayload(variant.prompt));
+        if (!response.success) {
+          result.issues.push(`${variant.name} token 扩展测试失败`);
+          continue;
+        }
+
+        const usage = extractUsage(response.data, provider);
+        const expected = this.estimateExpectedInputTokens(variant.prompt, benchmark);
+        result.data.samples.push({
+          name: variant.name,
+          expected,
+          actual: usage.inputTokens
+        });
+      }
+
+      if (result.data.samples.length < 2) {
+        return result;
+      }
+
+      const shortSample = result.data.samples[0];
+      const longSample = result.data.samples[result.data.samples.length - 1];
+      const expectedDelta = Math.max(1, longSample.expected - shortSample.expected);
+      const actualDelta = Math.max(0, longSample.actual - shortSample.actual);
+      const scalingDeviation = Math.abs(actualDelta - expectedDelta) / expectedDelta;
+
+      result.data.expectedDelta = expectedDelta;
+      result.data.actualDelta = actualDelta;
+      result.data.scalingDeviation = scalingDeviation;
+
+      if (scalingDeviation <= tolerance * 1.5) {
+        result.score = 5;
+      } else if (scalingDeviation <= tolerance * 3) {
+        result.score = 3;
+        result.issues.push(`Token 增量计费偏差 ${Math.round(scalingDeviation * 100)}%`);
+      } else {
+        result.score = 1;
+        result.issues.push(`Token 增量计费异常 ${Math.round(scalingDeviation * 100)}%`);
+        if (actualDelta > expectedDelta * (1 + tolerance * 3)) {
+          result.redFlags.push('不同长度 prompt 的计费增量异常偏高');
+        }
+      }
+
+      if (mode === 'compatible' && scalingDeviation > tolerance) {
+        result.issues.push('兼容网关的 token 增量计费与输入长度不够线性');
+      }
+    } catch (error) {
+      result.issues.push(`Token 扩展计费测试异常: ${error.message}`);
+    }
+
+    return result;
+  }
+
   buildTestPayload(prompt) {
     const provider = this.validator.provider;
 
@@ -234,6 +306,10 @@ class BillingTest {
 
   sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  estimateExpectedInputTokens(prompt, benchmark) {
+    return Math.ceil(prompt.length / benchmark.tokenCounting.avgCharsPerToken);
   }
 }
 

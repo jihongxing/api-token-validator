@@ -28,11 +28,20 @@ function getDefaultEndpoint(provider) {
   return '/chat/completions';
 }
 
-function buildChatPayload({ provider, model, prompt, maxTokens = 100, stream = false, tools }) {
+function buildChatPayload({
+  provider,
+  model,
+  prompt,
+  content,
+  maxTokens = 100,
+  stream = false,
+  tools,
+  responseFormat
+}) {
   const payload = {
     model,
     max_tokens: maxTokens,
-    messages: [{ role: 'user', content: prompt }]
+    messages: [{ role: 'user', content: buildUserContent(provider, prompt, content) }]
   };
 
   if (stream) {
@@ -41,6 +50,10 @@ function buildChatPayload({ provider, model, prompt, maxTokens = 100, stream = f
 
   if (tools) {
     payload.tools = tools;
+  }
+
+  if (responseFormat && provider === 'openai') {
+    payload.response_format = responseFormat;
   }
 
   if (provider === 'openai' && Array.isArray(tools)) {
@@ -57,16 +70,51 @@ function buildChatPayload({ provider, model, prompt, maxTokens = 100, stream = f
   return payload;
 }
 
+function buildUserContent(provider, prompt, content) {
+  if (content !== undefined) {
+    return content;
+  }
+
+  if (provider === 'anthropic') {
+    return prompt;
+  }
+
+  return prompt;
+}
+
 function extractResponseText(data, provider) {
   if (provider === 'anthropic') {
-    return data.content?.[0]?.text || '';
+    return flattenAnthropicText(data.content);
   }
 
   if (provider === 'openai') {
-    return data.choices?.[0]?.message?.content || '';
+    const content = data.choices?.[0]?.message?.content;
+    if (typeof content === 'string') {
+      return content;
+    }
+
+    if (Array.isArray(content)) {
+      return content
+        .map((item) => item?.text || item?.content || '')
+        .filter(Boolean)
+        .join('\n');
+    }
+
+    return '';
   }
 
   return '';
+}
+
+function flattenAnthropicText(contentBlocks) {
+  if (!Array.isArray(contentBlocks)) {
+    return '';
+  }
+
+  return contentBlocks
+    .map((block) => block?.text || '')
+    .filter(Boolean)
+    .join('\n');
 }
 
 function extractUsage(data, provider) {
@@ -167,9 +215,24 @@ function createFamilyMatch(providerRules, family, matchType, matchedModel, confi
   };
 }
 
+function extractToolCall(data, provider) {
+  if (provider === 'anthropic') {
+    const blocks = Array.isArray(data?.content) ? data.content : [];
+    return blocks.find((block) => block?.type === 'tool_use') || null;
+  }
+
+  if (provider === 'openai') {
+    const toolCalls = data?.choices?.[0]?.message?.tool_calls;
+    return Array.isArray(toolCalls) ? toolCalls[0] || null : null;
+  }
+
+  return null;
+}
+
 module.exports = {
   buildChatPayload,
   detectProvider,
+  extractToolCall,
   extractResponseText,
   extractUsage,
   getDefaultEndpoint,

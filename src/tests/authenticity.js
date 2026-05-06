@@ -189,26 +189,51 @@ class AuthenticityTest {
       }
 
       const endpoint = getDefaultEndpoint(provider);
-      const payload = this.buildTestPayload(testCase.prompt);
+      const exactPayload = this.buildTestPayload(testCase.prompt);
+      const exactResponse = await this.client.post(endpoint, exactPayload);
 
-      const response = await this.client.post(endpoint, payload);
-
-      if (!response.success) {
+      if (!exactResponse.success) {
         result.issues.push('模型行为测试请求失败');
         return result;
       }
 
-      // 提取响应文本
-      const responseText = extractResponseText(response.data, provider);
-      result.data.response = responseText;
+      const exactText = extractResponseText(exactResponse.data, provider).trim();
+      result.data.response = exactText;
+      result.data.expectedExact = testCase.expectedExact;
 
-      // 检查关键词
-      const foundKeywords = testCase.expectedKeywords.filter(keyword =>
-        responseText.toLowerCase().includes(keyword.toLowerCase())
+      const foundKeywords = testCase.expectedKeywords.filter((keyword) =>
+        exactText.toLowerCase().includes(keyword.toLowerCase())
       );
+      result.score += Math.round((foundKeywords.length / testCase.expectedKeywords.length) * 6);
 
-      const keywordScore = (foundKeywords.length / testCase.expectedKeywords.length) * 10;
-      result.score = Math.round(keywordScore);
+      if (exactText === testCase.expectedExact) {
+        result.score += 2;
+      } else {
+        result.issues.push(`模型未按要求精确输出: 期望 ${testCase.expectedExact}, 实际 ${exactText || '空响应'}`);
+      }
+
+      const nonce = `nonce-${Date.now().toString(36)}`;
+      const noncePayload = this.buildTestPayload(`Reply with exactly this token and nothing else: ${nonce}`);
+      const nonceResponse = await this.client.post(endpoint, noncePayload);
+
+      if (!nonceResponse.success) {
+        result.issues.push('随机口令回显测试失败');
+        return result;
+      }
+
+      const nonceText = extractResponseText(nonceResponse.data, provider).trim();
+      result.data.nonce = nonce;
+      result.data.nonceResponse = nonceText;
+
+      if (nonceText === nonce) {
+        result.score += 2;
+      } else if (nonceText.includes(nonce)) {
+        result.score += 1;
+        result.issues.push(`随机口令回显不精确: 期望 ${nonce}, 实际 ${nonceText}`);
+      } else {
+        result.issues.push(`随机口令未被正确回显: 期望 ${nonce}, 实际 ${nonceText || '空响应'}`);
+        result.redFlags.push('模型行为与精确指令不符，疑似存在包装或改写');
+      }
 
       if (foundKeywords.length < testCase.expectedKeywords.length) {
         result.issues.push(`模型响应缺少预期关键词: ${testCase.expectedKeywords.join(', ')}`);

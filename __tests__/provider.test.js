@@ -1,6 +1,7 @@
 const {
   buildChatPayload,
   detectProvider,
+  extractToolCall,
   extractUsage,
   getDefaultEndpoint,
   resolveModelBenchmark
@@ -52,6 +53,21 @@ describe('provider utils', () => {
     expect(payload.tools[0].function.name).toBe('ping');
   });
 
+  test('buildChatPayload supports response format and multimodal content', () => {
+    const payload = buildChatPayload({
+      provider: 'openai',
+      model: 'gpt-4o-mini',
+      content: [
+        { type: 'text', text: 'Describe this image briefly.' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,abc' } }
+      ],
+      responseFormat: { type: 'json_object' }
+    });
+
+    expect(Array.isArray(payload.messages[0].content)).toBe(true);
+    expect(payload.response_format).toEqual({ type: 'json_object' });
+  });
+
   test('extractUsage normalizes provider usage fields', () => {
     expect(
       extractUsage(
@@ -71,5 +87,31 @@ describe('provider utils', () => {
   test('getDefaultEndpoint returns provider routes', () => {
     expect(getDefaultEndpoint('anthropic')).toBe('/messages');
     expect(getDefaultEndpoint('openai')).toBe('/chat/completions');
+  });
+
+  test('extractToolCall normalizes provider tool signals', () => {
+    expect(
+      extractToolCall(
+        {
+          choices: [
+            {
+              message: {
+                tool_calls: [{ id: 'call_1', function: { name: 'ping' } }]
+              }
+            }
+          ]
+        },
+        'openai'
+      )
+    ).toEqual({ id: 'call_1', function: { name: 'ping' } });
+
+    expect(
+      extractToolCall(
+        {
+          content: [{ type: 'tool_use', id: 'tool_1', name: 'ping' }]
+        },
+        'anthropic'
+      )
+    ).toEqual({ type: 'tool_use', id: 'tool_1', name: 'ping' });
   });
 });

@@ -127,7 +127,8 @@ class Reporter {
 
     const findings = [
       this.describeTokenCounting(tokenCounting, serviceProfile),
-      this.describeBillingConsistency(consistency, serviceProfile)
+      this.describeBillingConsistency(consistency, serviceProfile),
+      this.describeBillingScaling(tokenCounting, serviceProfile)
     ];
     const signals = findings.map((item) => item.label);
     const severity = this.inferBillingSeverity(signals, detail, serviceProfile);
@@ -145,10 +146,12 @@ class Reporter {
   buildPerformanceSummary(rawData, detail) {
     const latency = rawData?.latency || {};
     const stability = rawData?.stability || {};
+    const cache = rawData?.cache || {};
 
     const findings = [
       this.describeLatency(latency),
-      this.describeStability(stability)
+      this.describeStability(stability),
+      this.describeCacheBehavior(cache)
     ];
     const signals = findings.map((item) => item.label);
     const severity = this.inferPerformanceSeverity(signals, detail);
@@ -204,6 +207,7 @@ class Reporter {
 
   buildAuthenticitySummary(rawData, detail) {
     const format = rawData?.format || {};
+    const behavior = rawData?.behavior || {};
     const serviceProfile = format.serviceProfile || rawData?.headers?.serviceProfile || null;
     const modelEcho = format.modelEcho || {};
     const usageTransparency = format.usageTransparency || {};
@@ -212,7 +216,8 @@ class Reporter {
     const findings = [
       this.describeModelEcho(modelEcho, serviceProfile),
       this.describeUsageTransparency(usageTransparency, serviceProfile),
-      this.describeResponseConsistency(consistency, serviceProfile)
+      this.describeResponseConsistency(consistency, serviceProfile),
+      this.describeBehaviorDiscipline(behavior)
     ];
     const signals = findings.map((item) => item.label);
     const severity = this.inferAuthenticitySeverity(signals, detail, serviceProfile);
@@ -335,6 +340,42 @@ class Reporter {
     };
   }
 
+  describeBehaviorDiscipline(behavior) {
+    const data = behavior?.data || behavior || {};
+    const issues = behavior?.issues || [];
+    const redFlags = behavior?.redFlags || [];
+    const expectedExact = data.expectedExact;
+    const actual = data.response;
+    const nonce = data.nonce;
+    const nonceResponse = data.nonceResponse;
+
+    if (!actual && !nonceResponse) {
+      return {
+        label: '行为测试数据缺失',
+        evidence: '本轮没有形成可核对的行为约束样本。'
+      };
+    }
+
+    if (redFlags.length > 0 || issues.some((item) => item.includes('未被正确回显'))) {
+      return {
+        label: '行为约束不可靠',
+        evidence: nonce ? `要求原样回显 ${nonce}，实际返回 ${nonceResponse || '空响应'}。` : issues[0]
+      };
+    }
+
+    if (issues.some((item) => item.includes('未按要求精确输出')) || issues.some((item) => item.includes('不精确'))) {
+      return {
+        label: '行为约束部分偏离',
+        evidence: expectedExact ? `要求精确输出 ${expectedExact}，实际返回 ${actual || '空响应'}。` : issues[0]
+      };
+    }
+
+    return {
+      label: '行为约束正常',
+      evidence: expectedExact ? `精确输出 ${expectedExact}，随机口令 ${nonce} 也被原样回显。` : '基础行为约束与随机口令回显均正常。'
+    };
+  }
+
   inferAuthenticitySeverity(signals, detail, serviceProfile) {
     if (signals.some((item) => item.includes('伪兼容'))) {
       return 'high';
@@ -348,6 +389,8 @@ class Reporter {
       item.includes('半兼容') ||
       item.includes('伪兼容') ||
       item.includes('不稳定') ||
+      item.includes('不可靠') ||
+      item.includes('偏离') ||
       item.includes('异常') ||
       item.includes('缺失')
     ).length;
@@ -383,7 +426,8 @@ class Reporter {
       summary.includes('半兼容') ||
       summary.includes('伪兼容') ||
       summary.includes('不稳定') ||
-      summary.includes('未明确')
+      summary.includes('未明确') ||
+      summary.includes('不可靠')
     ) {
       return '兼容网关，但细节有糊弄痕迹';
     }
@@ -487,14 +531,49 @@ class Reporter {
     };
   }
 
+  describeBillingScaling(tokenCounting, serviceProfile) {
+    const scaling = tokenCounting?.data?.scaling || tokenCounting?.scaling || {};
+    const issues = tokenCounting?.issues || [];
+    const samples = Array.isArray(scaling.samples) ? scaling.samples : [];
+
+    if (samples.length < 2) {
+      return {
+        label: serviceProfile?.mode === 'official' ? '计费增量样本不足' : '计费增量未核实',
+        evidence: '本轮没有足够的不同长度 prompt 样本来验证计费线性。'
+      };
+    }
+
+    const evidence = `${samples.map((sample) => `${sample.name}: 预估 ${sample.expected}, 实报 ${sample.actual}`).join('；')}，增量预估 ${scaling.expectedDelta}，实报 ${scaling.actualDelta}。`;
+
+    if (issues.some((item) => item.includes('增量计费异常'))) {
+      return {
+        label: '计费增量异常',
+        evidence
+      };
+    }
+
+    if (issues.some((item) => item.includes('增量计费偏差')) || issues.some((item) => item.includes('不够线性'))) {
+      return {
+        label: '计费增量偏移',
+        evidence
+      };
+    }
+
+    return {
+      label: '计费增量线性正常',
+      evidence
+    };
+  }
+
   inferBillingSeverity(signals, detail, serviceProfile) {
-    if (signals.some((item) => item.includes('疑似虚高') || item.includes('不一致'))) {
+    if (signals.some((item) => item.includes('疑似虚高') || item.includes('不一致') || item.includes('增量异常'))) {
       return 'high';
     }
 
     const negativeSignals = signals.filter((item) =>
       item.includes('偏高') ||
       item.includes('偏低') ||
+      item.includes('偏移') ||
       item.includes('缺失') ||
       item.includes('不透明') ||
       item.includes('不完整') ||
@@ -529,6 +608,7 @@ class Reporter {
     if (
       summary.includes('疑似虚高') ||
       summary.includes('不一致') ||
+      summary.includes('增量异常') ||
       summary.includes('偏高') ||
       summary.includes('缺失') ||
       summary.includes('不透明') ||
@@ -640,8 +720,45 @@ class Reporter {
     };
   }
 
+  describeCacheBehavior(cache) {
+    const data = cache?.data || cache || {};
+    const issues = cache?.issues || [];
+    const redFlags = cache?.redFlags || [];
+    const repeatedAvg = Number(data.repeatedAvg || 0);
+    const uniqueAvg = Number(data.uniqueAvg || 0);
+    const repeatedOutputVariants = Number(data.repeatedOutputVariants || 0);
+
+    if (!repeatedAvg || !uniqueAvg) {
+      return {
+        label: '缓存识别样本不足',
+        evidence: '本轮没有足够的重复 prompt 与带 nonce prompt 样本。'
+      };
+    }
+
+    const evidence = `重复 prompt 平均 ${Math.round(repeatedAvg)}ms，带 nonce prompt 平均 ${Math.round(uniqueAvg)}ms，重复输出变体 ${repeatedOutputVariants}。`;
+
+    if (redFlags.length > 0) {
+      return {
+        label: '缓存命中概率较高',
+        evidence
+      };
+    }
+
+    if (issues.length > 0) {
+      return {
+        label: '缓存迹象轻微可见',
+        evidence
+      };
+    }
+
+    return {
+      label: '未见明显缓存迹象',
+      evidence
+    };
+  }
+
   inferPerformanceSeverity(signals, detail) {
-    if (signals.some((item) => item.includes('异常偏快') || item.includes('较差'))) {
+    if (signals.some((item) => item.includes('异常偏快') || item.includes('较差') || item.includes('概率较高'))) {
       return 'high';
     }
 
@@ -649,6 +766,7 @@ class Reporter {
       item.includes('偏离') ||
       item.includes('偏高') ||
       item.includes('波动') ||
+      item.includes('缓存') ||
       item.includes('缺失') ||
       item.includes('不足')
     ).length;
@@ -669,6 +787,10 @@ class Reporter {
 
     if (summary.includes('异常偏快')) {
       return '性能特征异常，疑似存在缓存或非真实推理路径';
+    }
+
+    if (summary.includes('缓存命中概率较高')) {
+      return '性能路径可疑，重复请求疑似命中缓存';
     }
 
     if (severity === 'high') {
@@ -767,6 +889,7 @@ class Reporter {
     const issues = headerSecurity?.issues || [];
     const leakedHeaders = Array.isArray(data.leakedHeaders) ? data.leakedHeaders : [];
     const securityHeaders = Array.isArray(data.securityHeaders) ? data.securityHeaders : [];
+    const riskyHeaders = Array.isArray(data.riskyHeaders) ? data.riskyHeaders : [];
 
     if (!data.headers && leakedHeaders.length === 0 && securityHeaders.length === 0) {
       return {
@@ -790,10 +913,24 @@ class Reporter {
       };
     }
 
+    if (issues.some((item) => item.includes('宽松 CORS'))) {
+      return {
+        label: '响应头存在宽松 CORS',
+        evidence: '检测到 access-control-allow-origin=*。'
+      };
+    }
+
+    if (issues.some((item) => item.includes('set-cookie'))) {
+      return {
+        label: 'API 响应携带 Cookie',
+        evidence: '检测到 API 响应头包含 set-cookie。'
+      };
+    }
+
     if (securityHeaders.length < 2) {
       return {
         label: '安全响应头偏少',
-        evidence: `仅检测到 ${securityHeaders.length}/3 个常见安全响应头。`
+        evidence: `仅检测到 ${securityHeaders.length}/3 个常见安全响应头，额外风险头 ${riskyHeaders.length} 个。`
       };
     }
 
@@ -853,6 +990,7 @@ class Reporter {
       item.includes('部分缺失') ||
       item.includes('未完成') ||
       item.includes('宽松') ||
+      item.includes('未映射') ||
       item.includes('缺少')
     ).length;
 
@@ -886,7 +1024,7 @@ class Reporter {
   }
 
   inferSecuritySeverity(signals, detail) {
-    if (signals.some((item) => item.includes('敏感信息') || item.includes('暴露服务信息'))) {
+    if (signals.some((item) => item.includes('敏感信息') || item.includes('暴露服务信息') || item.includes('宽松 CORS') || item.includes('携带 Cookie'))) {
       return 'high';
     }
 
@@ -894,6 +1032,7 @@ class Reporter {
       item.includes('偏少') ||
       item.includes('风险') ||
       item.includes('可疑') ||
+      item.includes('CORS') ||
       item.includes('缺失')
     ).length;
 

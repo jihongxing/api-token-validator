@@ -76,6 +76,7 @@ class SecurityTest {
       result.data.headers = response.headers;
       result.data.leakedHeaders = [];
       result.data.securityHeaders = [];
+      result.data.riskyHeaders = [];
 
       const securityIssues = [];
 
@@ -102,12 +103,27 @@ class SecurityTest {
         'x-frame-options'
       ];
 
+      const riskyHeaders = [
+        'set-cookie',
+        'access-control-allow-origin',
+        'access-control-allow-credentials',
+        'x-debug-info',
+        'x-log-id'
+      ];
+
       let hasSecurityHeaders = 0;
       securityHeaders.forEach(header => {
         const value = response.headers[header] || response.headers[header.toLowerCase()];
         if (value) {
           hasSecurityHeaders++;
           result.data.securityHeaders.push(header);
+        }
+      });
+
+      riskyHeaders.forEach(header => {
+        const value = response.headers[header] || response.headers[header.toLowerCase()];
+        if (value !== undefined) {
+          result.data.riskyHeaders.push({ header, value });
         }
       });
 
@@ -123,6 +139,15 @@ class SecurityTest {
         result.score += 2;
       } else if (hasSecurityHeaders === 1) {
         result.score += 1;
+      }
+
+      const acao = response.headers['access-control-allow-origin'] || response.headers['Access-Control-Allow-Origin'];
+      if (acao === '*') {
+        result.issues.push('响应头暴露宽松 CORS: access-control-allow-origin=*');
+      }
+
+      if (response.headers['set-cookie'] || response.headers['Set-Cookie']) {
+        result.issues.push('API 响应包含 set-cookie');
       }
 
     } catch (error) {

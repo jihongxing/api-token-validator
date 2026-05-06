@@ -6,6 +6,8 @@ const HttpClient = require('../utils/http_client');
 const { TEST_CASES } = require('../utils/benchmark');
 const {
   buildChatPayload,
+  extractResponseText,
+  extractToolCall,
   getDefaultEndpoint,
   resolveModelBenchmark
 } = require('../utils/provider');
@@ -67,6 +69,12 @@ class FeaturesTest {
         featureTests.push({ name: 'vision', ...visionTest });
       }
 
+      // 4. JSON / structured output 支持测试
+      if (features.includes('json_mode') || features.includes('structured_outputs')) {
+        const jsonTest = await this.testJsonMode();
+        featureTests.push({ name: 'json_mode', ...jsonTest });
+      }
+
       results.rawData.featureChecks = featureTests;
       results.rawData.mapping = {
         family: resolution.family,
@@ -111,6 +119,7 @@ class FeaturesTest {
   async testStreaming() {
     const result = {
       passed: false,
+      data: {},
       issues: []
     };
 
@@ -126,7 +135,9 @@ class FeaturesTest {
         // 接收到流数据
       });
 
-      if (response.success && response.chunks && response.chunks.length > 0) {
+      result.data.chunkCount = response.chunks?.length || 0;
+
+      if (response.success && response.chunks && response.chunks.length >= TEST_CASES.streaming.expectedChunks.min) {
         result.passed = true;
       } else {
         result.issues.push('Streaming 功能不可用');
@@ -142,6 +153,7 @@ class FeaturesTest {
   async testTools() {
     const result = {
       passed: false,
+      data: {},
       issues: []
     };
 
@@ -171,10 +183,13 @@ class FeaturesTest {
 
       const response = await this.client.post(endpoint, payload);
 
-      if (response.success) {
+      const toolCall = response.success ? extractToolCall(response.data, provider) : null;
+      result.data.toolCall = toolCall;
+
+      if (response.success && toolCall) {
         result.passed = true;
       } else {
-        result.issues.push('Tools 功能不可用');
+        result.issues.push('Tools 功能不可用或未返回 tool call');
       }
 
     } catch (error) {
@@ -187,14 +202,73 @@ class FeaturesTest {
   async testVision() {
     const result = {
       passed: false,
-      skipped: true,
+      data: {},
       issues: []
     };
 
     try {
-      result.issues.push('Vision 测试暂未实现');
+      const provider = this.validator.provider;
+      const endpoint = getDefaultEndpoint(provider);
+      const payload = buildChatPayload({
+        provider,
+        model: this.validator.model,
+        maxTokens: 60,
+        content: this.buildVisionContent(provider)
+      });
+
+      const response = await this.client.post(endpoint, payload);
+      const responseText = response.success ? extractResponseText(response.data, provider) : '';
+      result.data.response = responseText;
+
+      if (response.success && responseText) {
+        result.passed = true;
+      } else {
+        result.issues.push('Vision 功能不可用');
+      }
     } catch (error) {
       result.issues.push(`Vision 测试失败: ${error.message}`);
+    }
+
+    return result;
+  }
+
+  async testJsonMode() {
+    const result = {
+      passed: false,
+      data: {},
+      issues: []
+    };
+
+    try {
+      const provider = this.validator.provider;
+      const endpoint = getDefaultEndpoint(provider);
+      const payload = buildChatPayload({
+        provider,
+        model: this.validator.model,
+        prompt: TEST_CASES.jsonMode.prompt,
+        maxTokens: 80,
+        responseFormat: { type: 'json_object' }
+      });
+
+      const response = await this.client.post(endpoint, payload);
+      const responseText = response.success ? extractResponseText(response.data, provider) : '';
+      result.data.response = responseText;
+
+      if (!response.success || !responseText) {
+        result.issues.push('JSON mode 功能不可用');
+        return result;
+      }
+
+      const parsed = JSON.parse(responseText);
+      result.data.parsed = parsed;
+
+      if (TEST_CASES.jsonMode.requiredKeys.every((key) => Object.prototype.hasOwnProperty.call(parsed, key))) {
+        result.passed = true;
+      } else {
+        result.issues.push('JSON mode 未返回要求的字段');
+      }
+    } catch (error) {
+      result.issues.push(`JSON mode 测试失败: ${error.message}`);
     }
 
     return result;
@@ -209,6 +283,34 @@ class FeaturesTest {
       prompt,
       maxTokens: 100
     });
+  }
+
+  buildVisionContent(provider) {
+    const tinyPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==';
+
+    if (provider === 'anthropic') {
+      return [
+        { type: 'text', text: 'Describe the image in one short phrase.' },
+        {
+          type: 'image',
+          source: {
+            type: 'base64',
+            media_type: 'image/png',
+            data: tinyPngBase64
+          }
+        }
+      ];
+    }
+
+    return [
+      { type: 'text', text: 'Describe the image in one short phrase.' },
+      {
+        type: 'image_url',
+        image_url: {
+          url: `data:image/png;base64,${tinyPngBase64}`
+        }
+      }
+    ];
   }
 }
 
