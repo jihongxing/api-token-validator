@@ -326,4 +326,125 @@ describe('reporting pipeline', () => {
     expect(html).toContain('性能结论');
     expect(html).toContain('稳定性较差');
   });
+
+  test('reporter surfaces features verdicts with evidence', () => {
+    const reporter = new Reporter();
+    const report = reporter.generate({
+      config: {
+        baseUrl: 'https://gateway.example.com',
+        model: 'gpt-4o-mini',
+        provider: 'openai',
+        testTime: '2026-05-06T00:00:00.000Z'
+      },
+      dimensions: {
+        features: {
+          score: 8,
+          maxScore: 15,
+          issues: ['使用宽松基准映射: omni (family)', '不支持 tools 功能', 'vision 测试尚未实现，当前记为未评分'],
+          redFlags: []
+        }
+      },
+      rawData: {
+        features: {
+          featureChecks: [
+            { name: 'streaming', passed: true, issues: [] },
+            { name: 'tools', passed: false, issues: ['Tools 功能不可用'] },
+            { name: 'vision', passed: false, skipped: true, issues: ['Vision 测试暂未实现'] }
+          ],
+          mapping: {
+            family: 'omni',
+            matchType: 'family',
+            confidence: 0.7
+          }
+        }
+      },
+      redFlags: [],
+      recommendations: [],
+      overallScore: 58,
+      grade: 'D'
+    });
+
+    const markdown = reporter.toMarkdown(report);
+    const html = reporter.toHTML(report);
+
+    expect(report.details.features.featuresSummary.verdict).toBe('功能兼容性不足，建议复核');
+    expect(report.details.features.featuresSummary.severity).toBe('high');
+    expect(report.details.features.featuresSummary.findings[0]).toEqual({
+      label: '功能支持部分缺失',
+      evidence: 'streaming=通过，tools=失败，vision=未验证。'
+    });
+    expect(report.details.features.featuresSummary.findings[1]).toEqual({
+      label: '功能基准映射宽松',
+      evidence: '当前按 omni (family) 基准验证，映射置信度 70%。'
+    });
+    expect(markdown).toContain('## 功能结论');
+    expect(markdown).toContain('功能支持部分缺失');
+    expect(html).toContain('功能结论');
+    expect(html).toContain('功能基准映射宽松');
+  });
+
+  test('reporter surfaces security verdicts with evidence', () => {
+    const reporter = new Reporter();
+    const report = reporter.generate({
+      config: {
+        baseUrl: 'https://gateway.example.com',
+        model: 'gpt-4o-mini',
+        provider: 'openai',
+        testTime: '2026-05-06T00:00:00.000Z'
+      },
+      dimensions: {
+        security: {
+          score: 5,
+          maxScore: 10,
+          issues: ['响应头泄露服务器信息: server=nginx', '响应回显了敏感信息: email, phone'],
+          redFlags: ['响应疑似回显用户敏感信息']
+        }
+      },
+      rawData: {
+        security: {
+          headerSecurity: {
+            data: {
+              headers: { server: 'nginx' },
+              leakedHeaders: [{ header: 'server', value: 'nginx' }],
+              securityHeaders: ['x-frame-options']
+            },
+            issues: ['响应头泄露服务器信息: server=nginx'],
+            redFlags: []
+          },
+          privacy: {
+            data: {
+              response: 'I saw test@example.com and 123-456-7890 in your message.',
+              headers: {},
+              duration: 1800,
+              echoedSensitiveFields: ['email', 'phone']
+            },
+            issues: ['响应回显了敏感信息: email, phone'],
+            redFlags: ['响应疑似回显用户敏感信息']
+          }
+        }
+      },
+      redFlags: [],
+      recommendations: [],
+      overallScore: 52,
+      grade: 'D'
+    });
+
+    const markdown = reporter.toMarkdown(report);
+    const html = reporter.toHTML(report);
+
+    expect(report.details.security.securitySummary.verdict).toBe('隐私保护存在明显风险');
+    expect(report.details.security.securitySummary.severity).toBe('high');
+    expect(report.details.security.securitySummary.findings[0]).toEqual({
+      label: '响应头暴露服务信息',
+      evidence: '检测到 server=nginx。'
+    });
+    expect(report.details.security.securitySummary.findings[1]).toEqual({
+      label: '响应疑似回显敏感信息',
+      evidence: '检测到 email / phone 被原样回显。'
+    });
+    expect(markdown).toContain('## 安全结论');
+    expect(markdown).toContain('隐私保护存在明显风险');
+    expect(html).toContain('安全结论');
+    expect(html).toContain('响应疑似回显敏感信息');
+  });
 });

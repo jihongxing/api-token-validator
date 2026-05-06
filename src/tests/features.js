@@ -67,7 +67,7 @@ class FeaturesTest {
         featureTests.push({ name: 'vision', ...visionTest });
       }
 
-      results.rawData.features = featureTests;
+      results.rawData.featureChecks = featureTests;
       results.rawData.mapping = {
         family: resolution.family,
         matchType: resolution.matchType,

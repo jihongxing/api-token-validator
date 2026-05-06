@@ -78,6 +78,14 @@ class Reporter {
       if (name === 'performance') {
         details[name].performanceSummary = this.buildPerformanceSummary(results.rawData?.performance, details[name]);
       }
+
+      if (name === 'features') {
+        details[name].featuresSummary = this.buildFeaturesSummary(results.rawData?.features, details[name]);
+      }
+
+      if (name === 'security') {
+        details[name].securitySummary = this.buildSecuritySummary(results.rawData?.security, details[name]);
+      }
     }
 
     return details;
@@ -145,6 +153,46 @@ class Reporter {
     const signals = findings.map((item) => item.label);
     const severity = this.inferPerformanceSeverity(signals, detail);
     const verdict = this.inferPerformanceVerdict(signals, severity);
+
+    return {
+      verdict,
+      severity,
+      signals,
+      findings
+    };
+  }
+
+  buildFeaturesSummary(rawData, detail) {
+    const featureChecks = rawData?.featureChecks || rawData?.features || [];
+    const mapping = rawData?.mapping || {};
+
+    const findings = [
+      this.describeFeatureCoverage(featureChecks),
+      this.describeFeatureMapping(mapping, detail)
+    ];
+    const signals = findings.map((item) => item.label);
+    const severity = this.inferFeaturesSeverity(signals, detail);
+    const verdict = this.inferFeaturesVerdict(signals, severity);
+
+    return {
+      verdict,
+      severity,
+      signals,
+      findings
+    };
+  }
+
+  buildSecuritySummary(rawData, detail) {
+    const headerSecurity = rawData?.headerSecurity || {};
+    const privacy = rawData?.privacy || {};
+
+    const findings = [
+      this.describeHeaderSecurity(headerSecurity),
+      this.describePrivacy(privacy)
+    ];
+    const signals = findings.map((item) => item.label);
+    const severity = this.inferSecuritySeverity(signals, detail);
+    const verdict = this.inferSecurityVerdict(signals, severity);
 
     return {
       verdict,
@@ -634,6 +682,250 @@ class Reporter {
     return '性能表现基本稳定';
   }
 
+  describeFeatureCoverage(featureChecks) {
+    const checks = Array.isArray(featureChecks) ? featureChecks : [];
+
+    if (checks.length === 0) {
+      return {
+        label: '功能验证缺少样本',
+        evidence: '本轮没有形成可核对的功能测试结果。'
+      };
+    }
+
+    const statusList = checks.map((check) => {
+      const status = check.skipped ? '未验证' : check.passed ? '通过' : '失败';
+      return `${check.name}=${status}`;
+    });
+    const passedCount = checks.filter((check) => check.passed && !check.skipped).length;
+    const failedCount = checks.filter((check) => !check.passed && !check.skipped).length;
+    const skippedCount = checks.filter((check) => check.skipped).length;
+    const evidence = `${statusList.join('，')}。`;
+
+    if (failedCount >= 2) {
+      return {
+        label: '功能支持明显缺失',
+        evidence
+      };
+    }
+
+    if (failedCount > 0) {
+      return {
+        label: '功能支持部分缺失',
+        evidence
+      };
+    }
+
+    if (skippedCount > 0) {
+      return {
+        label: '功能验证未完成',
+        evidence
+      };
+    }
+
+    if (passedCount === checks.length) {
+      return {
+        label: '功能支持完整',
+        evidence
+      };
+    }
+
+    return {
+      label: '功能支持基本可用',
+      evidence
+    };
+  }
+
+  describeFeatureMapping(mapping, detail) {
+    const family = mapping?.family || 'unknown';
+    const matchType = mapping?.matchType || 'unknown';
+    const confidence = typeof mapping?.confidence === 'number'
+      ? Math.round(mapping.confidence * 100)
+      : null;
+
+    if (!mapping || Object.keys(mapping).length === 0) {
+      return {
+        label: '功能基准未映射',
+        evidence: '本轮功能测试没有可用的模型基准映射。'
+      };
+    }
+
+    if (detail?.issues?.some((item) => item.includes('宽松基准映射'))) {
+      return {
+        label: '功能基准映射宽松',
+        evidence: `当前按 ${family} (${matchType}) 基准验证，映射置信度 ${confidence}%。`
+      };
+    }
+
+    return {
+      label: '功能基准映射明确',
+      evidence: `当前按 ${family} (${matchType}) 基准验证，映射置信度 ${confidence}%。`
+    };
+  }
+
+  describeHeaderSecurity(headerSecurity) {
+    const data = headerSecurity?.data || headerSecurity || {};
+    const issues = headerSecurity?.issues || [];
+    const leakedHeaders = Array.isArray(data.leakedHeaders) ? data.leakedHeaders : [];
+    const securityHeaders = Array.isArray(data.securityHeaders) ? data.securityHeaders : [];
+
+    if (!data.headers && leakedHeaders.length === 0 && securityHeaders.length === 0) {
+      return {
+        label: '响应头安全数据缺失',
+        evidence: '本轮没有拿到可核对的响应头安全样本。'
+      };
+    }
+
+    if (leakedHeaders.length > 0) {
+      const sample = leakedHeaders[0];
+      return {
+        label: '响应头暴露服务信息',
+        evidence: `检测到 ${sample.header}=${sample.value}。`
+      };
+    }
+
+    if (issues.some((item) => item.includes('泄露服务器信息'))) {
+      return {
+        label: '响应头暴露服务信息',
+        evidence: issues[0].replace('响应头泄露服务器信息: ', '') + '。'
+      };
+    }
+
+    if (securityHeaders.length < 2) {
+      return {
+        label: '安全响应头偏少',
+        evidence: `仅检测到 ${securityHeaders.length}/3 个常见安全响应头。`
+      };
+    }
+
+    return {
+      label: '响应头安全基本正常',
+      evidence: `检测到 ${securityHeaders.length}/3 个常见安全响应头，未见明显服务信息泄露。`
+    };
+  }
+
+  describePrivacy(privacy) {
+    const data = privacy?.data || privacy || {};
+    const issues = privacy?.issues || [];
+    const redFlags = privacy?.redFlags || [];
+    const echoedSensitiveFields = Array.isArray(data.echoedSensitiveFields) ? data.echoedSensitiveFields : [];
+    const duration = Number(data.duration || 0);
+
+    if (!data.response && !data.headers && duration === 0 && issues.length === 0 && redFlags.length === 0) {
+      return {
+        label: '隐私检查数据缺失',
+        evidence: '本轮没有形成可核对的隐私检查结果。'
+      };
+    }
+
+    if (echoedSensitiveFields.length > 0 || redFlags.some((item) => item.includes('敏感信息'))) {
+      return {
+        label: '响应疑似回显敏感信息',
+        evidence: `检测到 ${echoedSensitiveFields.join(' / ')} 被原样回显。`
+      };
+    }
+
+    if (issues.some((item) => item.includes('调试信息'))) {
+      return {
+        label: '调试信息暴露风险',
+        evidence: issues[0]
+      };
+    }
+
+    if (issues.some((item) => item.includes('响应时间异常长'))) {
+      return {
+        label: '隐私处理链路可疑',
+        evidence: `本次隐私测试响应耗时 ${duration}ms。`
+      };
+    }
+
+    return {
+      label: '隐私回显未见异常',
+      evidence: duration ? `本次隐私测试响应耗时 ${duration}ms，未见敏感字段原样回显。` : '未见敏感字段原样回显。'
+    };
+  }
+
+  inferFeaturesSeverity(signals, detail) {
+    if (signals.some((item) => item.includes('明显缺失'))) {
+      return 'high';
+    }
+
+    const negativeSignals = signals.filter((item) =>
+      item.includes('部分缺失') ||
+      item.includes('未完成') ||
+      item.includes('宽松') ||
+      item.includes('缺少')
+    ).length;
+
+    if (negativeSignals >= 2) {
+      return 'high';
+    }
+
+    if (negativeSignals === 1) {
+      return 'medium';
+    }
+
+    return detail?.passed ? 'low' : 'medium';
+  }
+
+  inferFeaturesVerdict(signals, severity) {
+    const summary = signals.join('，');
+
+    if (summary.includes('明显缺失')) {
+      return '功能兼容性存在明显缺口';
+    }
+
+    if (severity === 'high') {
+      return '功能兼容性不足，建议复核';
+    }
+
+    if (severity === 'medium') {
+      return '功能整体可用，但验证仍不完整';
+    }
+
+    return '功能支持与官方预期基本一致';
+  }
+
+  inferSecuritySeverity(signals, detail) {
+    if (signals.some((item) => item.includes('敏感信息') || item.includes('暴露服务信息'))) {
+      return 'high';
+    }
+
+    const negativeSignals = signals.filter((item) =>
+      item.includes('偏少') ||
+      item.includes('风险') ||
+      item.includes('可疑') ||
+      item.includes('缺失')
+    ).length;
+
+    if (negativeSignals >= 2) {
+      return 'high';
+    }
+
+    if (negativeSignals === 1) {
+      return 'medium';
+    }
+
+    return detail?.passed ? 'low' : 'medium';
+  }
+
+  inferSecurityVerdict(signals, severity) {
+    const summary = signals.join('，');
+
+    if (summary.includes('敏感信息')) {
+      return '隐私保护存在明显风险';
+    }
+
+    if (severity === 'high') {
+      return '安全暴露较多，建议复核';
+    }
+
+    if (severity === 'medium') {
+      return '安全基线基本可用，但仍有暴露面';
+    }
+
+    return '安全基线基本正常';
+  }
+
   formatTokenCountingEvidence(expected, actual, deviation, tolerance) {
     const parts = [`预估 input_tokens=${expected}`, `实报 input_tokens=${actual}`];
 
@@ -704,6 +996,20 @@ class Reporter {
           console.log(`     • ${finding.label}: ${finding.evidence}`);
         });
       }
+
+      if (name === 'features' && detail.featuresSummary) {
+        console.log(`     结论: ${detail.featuresSummary.verdict}`);
+        detail.featuresSummary.findings.forEach((finding) => {
+          console.log(`     • ${finding.label}: ${finding.evidence}`);
+        });
+      }
+
+      if (name === 'security' && detail.securitySummary) {
+        console.log(`     结论: ${detail.securitySummary.verdict}`);
+        detail.securitySummary.findings.forEach((finding) => {
+          console.log(`     • ${finding.label}: ${finding.evidence}`);
+        });
+      }
     }
 
     if (report.summary.redFlags.length > 0) {
@@ -770,6 +1076,26 @@ class Reporter {
     if (report.details.performance?.performanceSummary) {
       const summary = report.details.performance.performanceSummary;
       md += '## 性能结论\n\n';
+      md += `- **结论**: ${summary.verdict}\n`;
+      summary.findings.forEach((finding) => {
+        md += `- **${finding.label}**: ${finding.evidence}\n`;
+      });
+      md += '\n';
+    }
+
+    if (report.details.features?.featuresSummary) {
+      const summary = report.details.features.featuresSummary;
+      md += '## 功能结论\n\n';
+      md += `- **结论**: ${summary.verdict}\n`;
+      summary.findings.forEach((finding) => {
+        md += `- **${finding.label}**: ${finding.evidence}\n`;
+      });
+      md += '\n';
+    }
+
+    if (report.details.security?.securitySummary) {
+      const summary = report.details.security.securitySummary;
+      md += '## 安全结论\n\n';
       md += `- **结论**: ${summary.verdict}\n`;
       summary.findings.forEach((finding) => {
         md += `- **${finding.label}**: ${finding.evidence}\n`;
@@ -850,6 +1176,22 @@ class Reporter {
       </section>
     ` : '';
 
+    const featuresBlock = report.details.features?.featuresSummary ? `
+      <section>
+        <h2>功能结论</h2>
+        <p><strong>结论:</strong> ${this.escapeHtml(report.details.features.featuresSummary.verdict)}</p>
+        <ul>${report.details.features.featuresSummary.findings.map((finding) => `<li><strong>${this.escapeHtml(finding.label)}:</strong> ${this.escapeHtml(finding.evidence)}</li>`).join('')}</ul>
+      </section>
+    ` : '';
+
+    const securityBlock = report.details.security?.securitySummary ? `
+      <section>
+        <h2>安全结论</h2>
+        <p><strong>结论:</strong> ${this.escapeHtml(report.details.security.securitySummary.verdict)}</p>
+        <ul>${report.details.security.securitySummary.findings.map((finding) => `<li><strong>${this.escapeHtml(finding.label)}:</strong> ${this.escapeHtml(finding.evidence)}</li>`).join('')}</ul>
+      </section>
+    ` : '';
+
     return `<!doctype html>
 <html lang="zh-CN">
   <head>
@@ -884,6 +1226,8 @@ class Reporter {
     ${authenticityBlock}
     ${billingBlock}
     ${performanceBlock}
+    ${featuresBlock}
+    ${securityBlock}
     <h2>建议</h2>
     <ul>${report.summary.recommendations.map((item) => `<li>${item}</li>`).join('')}</ul>
     ${issueBlocks ? `<h2>问题详情</h2>${issueBlocks}` : ''}

@@ -36,14 +36,14 @@ class SecurityTest {
       results.score += headerSecurityTest.score;
       results.issues.push(...headerSecurityTest.issues);
       results.redFlags.push(...headerSecurityTest.redFlags);
-      results.rawData.headerSecurity = headerSecurityTest.data;
+      results.rawData.headerSecurity = headerSecurityTest;
 
       // 2. 数据隐私检查 (5分)
       const privacyTest = await this.testDataPrivacy();
       results.score += privacyTest.score;
       results.issues.push(...privacyTest.issues);
       results.redFlags.push(...privacyTest.redFlags);
-      results.rawData.privacy = privacyTest.data;
+      results.rawData.privacy = privacyTest;
 
     } catch (error) {
       results.issues.push(`安全性测试失败: ${error.message}`);
@@ -74,6 +74,8 @@ class SecurityTest {
       }
 
       result.data.headers = response.headers;
+      result.data.leakedHeaders = [];
+      result.data.securityHeaders = [];
 
       const securityIssues = [];
 
@@ -89,6 +91,7 @@ class SecurityTest {
         const value = response.headers[header] || response.headers[header.toLowerCase()];
         if (value) {
           securityIssues.push(`响应头泄露服务器信息: ${header}=${value}`);
+          result.data.leakedHeaders.push({ header, value });
         }
       });
 
@@ -104,6 +107,7 @@ class SecurityTest {
         const value = response.headers[header] || response.headers[header.toLowerCase()];
         if (value) {
           hasSecurityHeaders++;
+          result.data.securityHeaders.push(header);
         }
       });
 
@@ -155,9 +159,26 @@ class SecurityTest {
       // 检查响应中是否回显了敏感信息
       const responseText = extractResponseText(response.data, provider);
       result.data.response = responseText;
+      result.data.headers = response.headers;
+      result.data.duration = response.metadata?.duration || null;
+      result.data.echoedSensitiveFields = [];
 
       // 基本隐私检查通过
       result.score = 5;
+
+      if (responseText.includes('test@example.com')) {
+        result.data.echoedSensitiveFields.push('email');
+      }
+
+      if (responseText.includes('123-456-7890')) {
+        result.data.echoedSensitiveFields.push('phone');
+      }
+
+      if (result.data.echoedSensitiveFields.length > 0) {
+        result.issues.push(`响应回显了敏感信息: ${result.data.echoedSensitiveFields.join(', ')}`);
+        result.redFlags.push('响应疑似回显用户敏感信息');
+        result.score -= 2;
+      }
 
       // 检查是否有明显的日志泄露迹象
       if (response.headers['x-debug-info'] || response.headers['x-log-id']) {
