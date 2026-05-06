@@ -261,47 +261,151 @@ const TEST_CASES = {
   },
 
   capabilityBenchmark: {
-    thresholds: {
+    families: {
       openai: {
-        gpt5: 0.75,
-        reasoning: 0.75,
-        omni: 0.75,
-        legacy: 0.5,
-        unknown: 0.5
+        legacy: {
+          threshold: 0.5,
+          probeIds: ['sort_transform_basic', 'position_logic_basic', 'tool_decision_basic']
+        },
+        omni: {
+          threshold: 0.75,
+          probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'tool_decision_basic']
+        },
+        gpt5: {
+          threshold: 0.75,
+          probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'long_context_nested', 'tool_decision_selective']
+        },
+        reasoning: {
+          threshold: 0.75,
+          probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'long_context_nested', 'tool_decision_selective']
+        },
+        unknown: {
+          threshold: 0.5,
+          probeIds: ['sort_transform_basic', 'position_logic_basic', 'tool_decision_basic']
+        }
       },
       anthropic: {
-        opus: 0.75,
-        sonnet: 0.75,
-        haiku: 0.5,
-        unknown: 0.5
+        haiku: {
+          threshold: 0.5,
+          probeIds: ['sort_transform_basic', 'position_logic_basic', 'tool_decision_basic']
+        },
+        sonnet: {
+          threshold: 0.75,
+          probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'tool_decision_basic']
+        },
+        opus: {
+          threshold: 0.75,
+          probeIds: ['math_json_basic', 'long_context_table', 'complex_constraint_json', 'long_context_nested', 'tool_decision_selective']
+        },
+        unknown: {
+          threshold: 0.5,
+          probeIds: ['sort_transform_basic', 'position_logic_basic', 'tool_decision_basic']
+        }
       }
     },
-    probes: [
+    toolCatalog: [
       {
-        id: 'math_json',
+        name: 'lookup_weather',
+        description: 'Get weather metadata for a city code',
+        input_schema: {
+          type: 'object',
+          properties: {
+            city_code: {
+              type: 'string',
+              description: 'City code such as SFO or SHA'
+            }
+          },
+          required: ['city_code']
+        }
+      },
+      {
+        name: 'lookup_status',
+        description: 'Get machine status by zone name',
+        input_schema: {
+          type: 'object',
+          properties: {
+            zone: {
+              type: 'string',
+              description: 'Zone name such as zone-3'
+            }
+          },
+          required: ['zone']
+        }
+      }
+    ],
+    probes: {
+      math_json_basic: {
+        id: 'math_json_basic',
         prompt: 'Compute ((37 * 4) - 19) / 3. Return exactly this compact JSON with no markdown: {"result":43,"parity":"odd"}',
         type: 'json',
-        expected: { result: 43, parity: 'odd' }
+        expected: { result: 43, parity: 'odd' },
+        responseFormat: { type: 'json_object' },
+        category: 'complex_constraint'
       },
-      {
-        id: 'sort_transform',
+      sort_transform_basic: {
+        id: 'sort_transform_basic',
         prompt: 'Take these words: comet, sun, aurora, ion. Sort by length descending, tie-break alphabetically, and reply with the words joined by | only.',
         type: 'text',
-        expected: 'aurora|comet|ion|sun'
+        expected: 'aurora|comet|ion|sun',
+        category: 'complex_constraint'
       },
-      {
-        id: 'filter_numbers',
-        prompt: 'From [12, 7, 18, 5, 14], keep even numbers strictly greater than 12, subtract 2 from each, sort ascending, and reply with comma-separated numbers only.',
-        type: 'text',
-        expected: '12,16'
-      },
-      {
-        id: 'position_logic',
+      position_logic_basic: {
+        id: 'position_logic_basic',
         prompt: 'Consider the string PLANET. Reply with exactly the 2nd, 4th, and 6th characters in order, lowercase, and nothing else.',
         type: 'text',
-        expected: 'lnt'
+        expected: 'lnt',
+        category: 'complex_constraint'
+      },
+      long_context_table: {
+        id: 'long_context_table',
+        prompt: 'Read this table carefully and reply with exactly one code.\n' +
+          'A1 | region=east | status=hold | units=14\n' +
+          'B2 | region=west | status=active | units=19\n' +
+          'C3 | region=north | status=active | units=23\n' +
+          'D4 | region=west | status=active | units=27\n' +
+          'E5 | region=west | status=hold | units=31\n' +
+          'F6 | region=south | status=active | units=16\n' +
+          'Return the code of the west region row with active status and the highest units. No extra words.',
+        type: 'text',
+        expected: 'D4',
+        category: 'long_context'
+      },
+      complex_constraint_json: {
+        id: 'complex_constraint_json',
+        prompt: 'From the sequence [9,4,7,12,5,14], keep even numbers greater than 5, subtract 1 from each, preserve original order, then return exactly this compact JSON with no markdown: {"values":[3,11,13],"count":3}.',
+        type: 'json',
+        expected: { values: [3, 11, 13], count: 3 },
+        responseFormat: { type: 'json_object' },
+        category: 'complex_constraint'
+      },
+      long_context_nested: {
+        id: 'long_context_nested',
+        prompt: 'Read the records and follow all rules exactly.\n' +
+          'ticket=T1 owner=maya priority=3 region=west status=open tags=alpha,urgent\n' +
+          'ticket=T2 owner=liam priority=5 region=east status=closed tags=alpha\n' +
+          'ticket=T3 owner=noah priority=4 region=west status=open tags=beta,urgent\n' +
+          'ticket=T4 owner=emma priority=2 region=west status=open tags=alpha\n' +
+          'ticket=T5 owner=olivia priority=5 region=west status=closed tags=urgent\n' +
+          'Rule 1: keep west tickets only. Rule 2: keep open tickets only. Rule 3: keep tickets tagged urgent. Rule 4: choose the highest priority remaining ticket. Rule 5: reply with owner:ticket in lowercase and nothing else.',
+        type: 'text',
+        expected: 'noah:t3',
+        category: 'long_context'
+      },
+      tool_decision_basic: {
+        id: 'tool_decision_basic',
+        prompt: 'You must use the correct tool. Check the status of zone-3 and do not answer from memory.',
+        type: 'tool',
+        expectedToolName: 'lookup_status',
+        category: 'tool_decision'
+      },
+      tool_decision_selective: {
+        id: 'tool_decision_selective',
+        prompt: 'Decide which tool is needed. If you need machine status for zone-3, call the status tool. If you need weather for SFO, call the weather tool. For this task, get the status of zone-3 only.',
+        type: 'tool',
+        expectedToolName: 'lookup_status',
+        category: 'tool_decision'
       }
-    ]
+    }
   },
 
   streaming: {

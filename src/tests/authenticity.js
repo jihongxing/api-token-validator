@@ -7,6 +7,7 @@ const { BENCHMARKS, TEST_CASES, RED_FLAGS } = require('../utils/benchmark');
 const {
   buildChatPayload,
   extractResponseText,
+  extractToolCall,
   getDefaultEndpoint,
   resolveModelBenchmark
 } = require('../utils/provider');
@@ -342,20 +343,35 @@ class AuthenticityTest {
       const resolution = resolveModelBenchmark(provider, this.validator.model);
       const family = resolution.family || 'unknown';
       const benchmark = TEST_CASES.capabilityBenchmark;
-      const threshold = benchmark.thresholds?.[provider]?.[family] ?? benchmark.thresholds?.[provider]?.unknown ?? 0.5;
+      const familyConfig = benchmark.families?.[provider]?.[family] || benchmark.families?.[provider]?.unknown;
+      const threshold = familyConfig?.threshold ?? 0.5;
+      const probeIds = familyConfig?.probeIds || [];
 
       result.data.family = family;
       result.data.threshold = threshold;
+      result.data.probeIds = probeIds;
 
-      for (const probe of benchmark.probes) {
-        const response = await this.client.post(endpoint, this.buildTestPayload(probe.prompt));
+      for (const probeId of probeIds) {
+        const probe = benchmark.probes?.[probeId];
+        if (!probe) {
+          result.issues.push(`能力探针 ${probeId} 未定义`);
+          continue;
+        }
+
+        const payload = this.buildCapabilityPayload(probe, benchmark.toolCatalog);
+        const response = await this.client.post(endpoint, payload);
         const responseText = response.success ? extractResponseText(response.data, provider).trim() : '';
-        const passed = response.success ? this.evaluateCapabilityProbe(probe, responseText) : false;
+        const toolCall = response.success ? extractToolCall(response.data, provider) : null;
+        const passed = response.success
+          ? this.evaluateCapabilityProbe(probe, { responseText, responseData: response.data, toolCall, provider })
+          : false;
 
         result.data.probes.push({
           id: probe.id,
+          category: probe.category,
           expected: probe.expected,
           actual: responseText,
+          toolCallName: toolCall?.name || toolCall?.function?.name || null,
           passed
         });
 
@@ -411,7 +427,26 @@ class AuthenticityTest {
     });
   }
 
-  evaluateCapabilityProbe(probe, responseText) {
+  buildCapabilityPayload(probe, toolCatalog) {
+    return buildChatPayload({
+      provider: this.validator.provider,
+      model: this.validator.model,
+      prompt: probe.prompt,
+      maxTokens: 120,
+      tools: probe.type === 'tool' ? toolCatalog : undefined,
+      responseFormat: probe.responseFormat
+    });
+  }
+
+  evaluateCapabilityProbe(probe, context) {
+    const responseText = context?.responseText;
+    const toolCall = context?.toolCall;
+
+    if (probe.type === 'tool') {
+      const toolName = toolCall?.name || toolCall?.function?.name;
+      return toolName === probe.expectedToolName;
+    }
+
     if (!responseText) {
       return false;
     }
@@ -419,7 +454,7 @@ class AuthenticityTest {
     if (probe.type === 'json') {
       try {
         const parsed = JSON.parse(responseText);
-        return Object.entries(probe.expected).every(([key, value]) => parsed?.[key] === value);
+        return Object.entries(probe.expected).every(([key, value]) => this.deepEqual(parsed?.[key], value));
       } catch (error) {
         return false;
       }
@@ -430,6 +465,10 @@ class AuthenticityTest {
 
   normalizeText(value) {
     return String(value).trim().toLowerCase().replace(/\s+/g, '');
+  }
+
+  deepEqual(left, right) {
+    return JSON.stringify(left) === JSON.stringify(right);
   }
 
   sleep(ms) {
